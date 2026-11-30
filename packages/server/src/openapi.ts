@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import * as schemas from '@critical-path/core/schemas';
 import type { PluginRoute } from '@critical-path/core';
@@ -138,8 +139,17 @@ const errorResponse = {
 };
 
 function toJsonSchema(schema: unknown): Record<string, unknown> {
-  // Plugins may pass plain JSON Schema instead of zod.
-  if (typeof (schema as { safeParse?: unknown })?.safeParse !== 'function') return schema as Record<string, unknown>;
+  if (!schema || typeof schema !== 'object') return schema as Record<string, unknown>;
+  if ('_zod' in schema) {
+    const { $schema: _ignored, ...json } = z.toJSONSchema(schema as z.ZodTypeAny, {
+      target: 'draft-7',
+      unrepresentable: 'any',
+      io: 'input'
+    }) as Record<string, unknown>;
+    return json;
+  }
+  // Consumer plugins may pass Zod 3 schemas or plain JSON Schema.
+  if (typeof (schema as { safeParse?: unknown }).safeParse !== 'function') return schema as Record<string, unknown>;
   const { $schema: _ignored, ...json } = zodToJsonSchema(schema as any, { $refStrategy: 'none' }) as Record<string, unknown>;
   return json;
 }

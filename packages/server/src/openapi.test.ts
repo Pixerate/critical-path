@@ -84,6 +84,7 @@ describe('OpenAPI document', () => {
     expect(doc.openapi).toBe('3.1.0');
     expect(doc.servers[0].url).toBe('http://localhost:3000/api/critical-path');
     const createTask = doc.paths['/tasks'].post.requestBody.content['application/json'].schema;
+    expect(createTask).toMatchObject({ type: 'object', additionalProperties: false });
     expect(createTask.required).toEqual(expect.arrayContaining(['projectId', 'title']));
     expect(createTask.properties).not.toHaveProperty('id');
     expect(doc.paths['/tasks/{taskId}/dependencies'].post.responses).toHaveProperty('409');

@@ -1,7 +1,7 @@
 import node from "@apphosting/astro-adapter";
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
-import tailwind from '@astrojs/tailwind';
+import tailwindcss from '@tailwindcss/vite';
 import svelte from '@astrojs/svelte';
 
 // https://astro.build/config
@@ -9,6 +9,9 @@ export default defineConfig({
   site: process.env.DOCS_SITE_URL || 'https://criticalpath.uchiage.app',
   output: 'server',
   adapter: node({ mode: 'standalone' }),
+  vite: {
+    plugins: [tailwindcss()],
+  },
   integrations: [
     starlight({
       title: 'Critical Path',
@@ -17,9 +20,9 @@ export default defineConfig({
         src: './src/assets/logo.svg',
         replacesTitle: false,
       },
-      social: {
-        github: 'https://github.com/Pixerate/Critical-Path',
-      },
+      social: [
+        { icon: 'github', label: 'GitHub', href: 'https://github.com/Pixerate/Critical-Path' },
+      ],
       customCss: ['./src/styles/custom.css'],
       head: [
         {
@@ -41,40 +44,37 @@ export default defineConfig({
       sidebar: [
         {
           label: 'Start Here',
-          autogenerate: { directory: 'getting-started' },
+          items: [{ autogenerate: { directory: 'getting-started' } }],
         },
         {
           label: 'Core Engine',
-          autogenerate: { directory: 'core' },
+          items: [{ autogenerate: { directory: 'core' } }],
         },
         {
           label: 'Storage Adapters',
-          autogenerate: { directory: 'storage' },
+          items: [{ autogenerate: { directory: 'storage' } }],
         },
         {
           label: 'Framework Adapters',
-          autogenerate: { directory: 'frameworks' },
+          items: [{ autogenerate: { directory: 'frameworks' } }],
         },
         {
           label: 'Frontend UI Libraries',
-          autogenerate: { directory: 'ui' },
+          items: [{ autogenerate: { directory: 'ui' } }],
         },
         {
           label: 'Plugins & Extensibility',
-          autogenerate: { directory: 'plugins' },
+          items: [{ autogenerate: { directory: 'plugins' } }],
         },
         {
           label: 'Model Context Protocol (MCP)',
-          autogenerate: { directory: 'mcp' },
+          items: [{ autogenerate: { directory: 'mcp' } }],
         },
         {
           label: 'Reference & AI',
-          autogenerate: { directory: 'reference' },
+          items: [{ autogenerate: { directory: 'reference' } }],
         },
       ],
-    }),
-    tailwind({
-      applyBaseStyles: false,
     }),
     svelte(),
   ],

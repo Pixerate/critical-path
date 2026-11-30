@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { zodToJsonSchema } from 'zod-to-json-schema';
 import type { CriticalPathEngine, Task, TaskDependency, TaskDependencyGraph } from '@critical-path/core';
 import { precedenceOf } from '@critical-path/core';
 import type { CriticalPathClient } from '@critical-path/client';
@@ -76,8 +75,12 @@ type ToolSpec<TParams, TResult> = Omit<ToolDefinition<TParams, TResult>, 'inputS
   annotations?: Partial<ToolAnnotations>;
 };
 
-function toJsonSchema(schema: z.ZodTypeAny): Record<string, unknown> {
-  const { $schema: _schema, ...json } = zodToJsonSchema(schema, { $refStrategy: 'none' }) as Record<string, unknown>;
+function toJsonSchema(schema: z.ZodTypeAny, io: 'input' | 'output' = 'output'): Record<string, unknown> {
+  const { $schema: _schema, ...json } = z.toJSONSchema(schema, {
+    target: 'draft-7',
+    unrepresentable: 'any',
+    io
+  }) as Record<string, unknown>;
   return json;
 }
 
@@ -89,8 +92,8 @@ export function defineTool<TParams = any, TResult = any>(spec: ToolSpec<TParams,
   const readOnlyHint = spec.annotations?.readOnlyHint ?? false;
   return {
     ...spec,
-    inputSchema: toJsonSchema(spec.zodSchema),
-    outputSchema: toJsonSchema(spec.outputZodSchema),
+    inputSchema: toJsonSchema(spec.zodSchema.strict(), 'input'),
+    outputSchema: toJsonSchema(spec.outputZodSchema, 'output'),
     annotations: {
       readOnlyHint,
       destructiveHint: spec.annotations?.destructiveHint ?? false,
@@ -170,7 +173,7 @@ export const createProjectTool = defineTool<{ name: string; description?: string
     name: z.string().describe('Name of the project'),
     description: z.string().optional().describe('Description of the project'),
     key: z.string().optional().describe('Short project key/prefix (e.g. "PROJ")'),
-    customFields: z.record(z.unknown()).optional().describe('Custom field values as a JSON object (validated against the project\'s field definitions for tasks)')
+    customFields: z.record(z.string(), z.unknown()).optional().describe('Custom field values as a JSON object (validated against the project\'s field definitions for tasks)')
   }),
   execute: async (args, target) => {
     return target.createProject(args);
@@ -336,7 +339,7 @@ export const createTaskTool = defineTool<{
       .describe("Share of the assignee's time the task takes, in (0, 1]; e.g. 0.5 for half-time. Estimates are effort, so a 0.5 task takes twice as long"),
     isBlocked: z.boolean().optional().describe('Whether the task is blocked'),
     blockedReason: z.string().optional().describe('Reason why the task is blocked'),
-    customFields: z.record(z.unknown()).optional().describe('Custom field values as a JSON object (validated against the project\'s field definitions for tasks)')
+    customFields: z.record(z.string(), z.unknown()).optional().describe('Custom field values as a JSON object (validated against the project\'s field definitions for tasks)')
   }),
   execute: async (args, target, ambientContext) => {
     const projectId = args.projectId || ambientContext?.projectId;
@@ -414,7 +417,7 @@ export const updateTaskTool = defineTool<{
       .describe("Share of the assignee's time the task takes, in (0, 1]; e.g. 0.5 for half-time. Estimates are effort, so a 0.5 task takes twice as long"),
     isBlocked: z.boolean().optional().describe('Whether the task is blocked'),
     blockedReason: z.string().optional().describe('Reason why the task is blocked'),
-    customFields: z.record(z.unknown()).optional().describe('Custom field values as a JSON object (validated against the project\'s field definitions for tasks)')
+    customFields: z.record(z.string(), z.unknown()).optional().describe('Custom field values as a JSON object (validated against the project\'s field definitions for tasks)')
   }),
   annotations: { idempotentHint: true },
   execute: async (args, target) => {
@@ -615,7 +618,7 @@ export const createDeliverableTool = defineTool<{
     description: z.string().optional().describe('What the deliverable is and how it is accepted'),
     dueDate: z.string().optional().describe('Due date (ISO string)'),
     taskIds: z.array(z.string()).optional().describe('IDs of existing tasks that feed this deliverable'),
-    customFields: z.record(z.unknown()).optional().describe('Custom field values as a JSON object (validated against the project\'s field definitions for tasks)')
+    customFields: z.record(z.string(), z.unknown()).optional().describe('Custom field values as a JSON object (validated against the project\'s field definitions for tasks)')
   }),
   execute: async (args, target, ambientContext) => {
     const projectId = args.projectId || ambientContext?.projectId;
@@ -659,7 +662,7 @@ export const addCommentTool = defineTool<{ taskId: string; content: string; cust
   zodSchema: z.object({
     taskId: z.string().describe('The task ID'),
     content: z.string().describe('Comment body/markdown'),
-    customFields: z.record(z.unknown()).optional().describe('Custom field values as a JSON object (validated against the project\'s field definitions for tasks)')
+    customFields: z.record(z.string(), z.unknown()).optional().describe('Custom field values as a JSON object (validated against the project\'s field definitions for tasks)')
   }),
   execute: async (args, target) => {
     return target.addComment({ taskId: args.taskId, content: args.content, customFields: args.customFields });

@@ -2,7 +2,7 @@
 
 > Critical Path is an enterprise-ready headless project management engine for modern web applications.
 > Source: https://criticalpath.uchiage.app
-> Documentation generated on: 2026-11-21T22:34:41.635Z
+> Documentation generated on: 2026-11-30T18:24:43.813Z
 
 ================================================================================
 
@@ -446,6 +446,11 @@ Work through the items whose version is newer than the version you started from 
 - **Check:** code that reads MCP or WebMCP results of `list_projects`, `list_deliverables` or `list_comments` (for example `window.__CRITICAL_PATH_WEBMCP__.execute(...)`, `onToolExecuted`, or a tool's `execute`), `get_*` results compared with `null`, a `tools: [...]` option or `--tools` value, or `ToolDefinition.annotations.requiresConfirmation`.
 - **Fix:** list results are objects: read `result.projects`, `result.deliverables` and `result.comments`. A lookup that finds nothing now throws (an `isError` result over MCP) instead of returning `null`. Every name in `tools` must exist, or `createCriticalPathMcpServer` / `registerWebMcpTools` throws. Annotations are the standard MCP names (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`); use `destructiveHint` where you used `requiresConfirmation`. Custom tools built with `defineTool` need a `toolset` and an `outputZodSchema`.
 
+### core 0.64 / mcp 0.29: Zod 4 required
+
+- **Check:** applications importing `@critical-path/core/schemas` or inspecting `@critical-path/mcp` tool `zodSchema` objects while pinned to `zod` 3.
+- **Fix:** upgrade `zod` to `^4.6.7` (resolves `GHSA-mrhx-c7xc-m3w5`, which has no fix in Zod 3). Update any direct `zod` 3 schema helpers (for example `z.record(value)` becomes `z.record(z.string(), value)`). Consumer plugins passed to `@critical-path/server` may still use Zod 3 or Zod 4 schemas.
+
 ### If the app implements a storage adapter
 
 Run the conformance suite after every upgrade. It checks every contract the engine relies on:
@@ -756,7 +761,15 @@ In many organizations, teams use custom statuses like `qa_in_review`, `waiting_o
 | `completed` | Successfully resolved; unblocks downstream tasks | `done`, `closed` |
 | `canceled` | Abandoned or discarded; bypasses blockers | `canceled` |
 
-A task's `status` must be one of its project's statuses (the project's `statusDefinitions`, else its workflow's); anything else is rejected. `semanticStatus` is always derived from the status's definition and cannot be set directly. Keys are never guessed from their spelling: data written around the engine with an unknown key counts as `not_started`.
+A task's `status` must be one of its project's statuses (the project's `statusDefinitions`, else its workflow's, plus any engine-wide `globalStatuses`); anything else is rejected. `semanticStatus` is always derived from the status's definition and cannot be set directly. Keys are never guessed from their spelling: data written around the engine with an unknown key counts as `not_started`.
+
+For a state that sits outside every workflow, such as `draft`, configure it once as a global status. Every project accepts it, and tasks can move into and out of it from any status (moves between the project's own statuses still follow the workflow's transitions). A project status with the same key takes precedence.
+
+```typescript
+const engine = new CriticalPathEngine({
+  globalStatuses: [{ key: 'draft', label: 'Draft', category: 'not_started' }]
+});
+```
 
 ### Derived fields
 
@@ -820,13 +833,15 @@ interface Project {
 
 A deliverable is an output the project produces (a document, a build, an asset), linked to the tasks that produce it (`task.deliverableId`). Like tasks, its `status` is a key from a status set with semantic categories:
 
-- `project.deliverableStatusDefinitions`, else `DEFAULT_DELIVERABLE_STATUSES`: `planned`, `in_progress`, `in_review` (in progress), `delivered` (completed), `canceled`.
+- `project.deliverableStatusDefinitions`, else the engine's `defaultDeliverableStatuses`, else `DEFAULT_DELIVERABLE_STATUSES`: `planned`, `in_progress`, `in_review` (in progress), `delivered` (completed), `canceled`.
 - `CREATIVE_DELIVERABLE_STATUSES` is a preset for production pipelines (`draft` … `client_review`, `revision_requested`, `approved`, `delivered`, `canceled`).
 
 Unknown statuses are rejected. `semanticStatus` is derived, and `deliveredAt` is set when the deliverable first reaches a completed status. Domain-specific details (a format, resolution, page count) go in `customFields`. For a dated checkpoint the schedule should enforce, use a milestone task with a `deadline` instead.
 
 ```typescript
 await engine.updateProject(projectId, { deliverableStatusDefinitions: CREATIVE_DELIVERABLE_STATUSES });
+// Or for every project that does not set its own:
+// new CriticalPathEngine({ defaultDeliverableStatuses: CREATIVE_DELIVERABLE_STATUSES });
 await engine.createDeliverable({ projectId, title: 'Hero video', customFields: { format: 'ProRes 422HQ' } });
 ```
 
@@ -3223,7 +3238,7 @@ graph TD
 
 ## 🛠️ Complete Tool Registry
 
-`@critical-path/mcp` provides 22 tools in five toolsets. Hosts can expose only the toolsets an agent needs; see [Agent Discovery, Toolsets & Skills](/mcp/agent-discovery/).
+`@critical-path/mcp` provides 28 tools in five toolsets. Hosts can expose only the toolsets an agent needs; see [Agent Discovery, Toolsets & Skills](/mcp/agent-discovery/).
 
 | Tool | Toolset | Use it for | Key arguments |
 | :--- | :--- | :--- | :--- |
@@ -3234,6 +3249,7 @@ graph TD
 | `get_task` | core | One task's full record; with `includeDependencies`, the tasks it waits for and the tasks waiting for it | `id`, `includeDependencies` |
 | `create_task` | core | Adding work | `projectId`, `title`, `estimatedHours`, `priority`, `assigneeId` |
 | `update_task` | core | Changing status, priority, assignee, estimates, deadline, blocked state | `id`, plus the fields to change |
+| `get_allowed_transitions` | core | The statuses a task can move to from its current status; returns `{ taskId, status, allowedStatuses }` | `taskId` |
 | `log_time` | core | Recording hours worked (the only way to add logged hours) | `taskId`, `hours`, `description` |
 | `update_time_entry` | core | Correcting logged time | `id`, `hours` |
 | `delete_time_entry` | core | Removing time logged by mistake | `id` |
@@ -3599,7 +3615,7 @@ Tools are grouped into toolsets. Expose only the groups an agent needs:
 
 | Toolset | Tools |
 | :--- | :--- |
-| `core` | `list_projects`, `get_project`, `create_project`, `list_tasks`, `get_task`, `create_task`, `update_task`, `delete_task`, `add_dependency`, `remove_dependency` |
+| `core` | `list_projects`, `get_project`, `create_project`, `list_tasks`, `get_task`, `create_task`, `update_task`, `get_allowed_transitions`, `delete_task`, `add_dependency`, `remove_dependency` |
 | `collaboration` | `list_deliverables`, `create_deliverable`, `list_comments`, `add_comment` |
 | `scheduling` | `calculate_critical_path`, `calculate_portfolio_critical_path`, `get_workload_distribution` |
 | `analytics` | `get_timeline_ladder`, `get_task_ladder`, `get_task_metrics`, `get_task_progress_history` |

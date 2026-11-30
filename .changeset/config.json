@@ -10,6 +10,7 @@
   "ignore": [
     "nextjs-demo",
     "sveltekit-demo",
-    "critical-path-root"
+    "critical-path-root",
+    "@critical-path/docs"
   ]
 }

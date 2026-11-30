@@ -403,9 +403,9 @@ This document tracks known issues, pitfalls, non-obvious quirks, and their solut
 
 ### Dependabot Minor Bumps of 0.x Docs Dependencies Break the Astro Build
 - **Area / Package**: `apps/docs`, Dependabot, `@astrojs/starlight`
-- **Symptom / Behavior**: `pnpm run build` fails in `apps/docs` with `The requested module 'astro/zod' does not provide an export named 'locales'`.
-- **Root Cause**: Dependabot groups "minor" updates, but for 0.x packages a minor bump is breaking. `@astrojs/starlight` 0.42 requires Astro ^7, while the docs site is on Astro 5.
-- **Solution / Workaround**: Starlight is pinned to `^0.32.0`, and `.github/dependabot.yml` ignores Starlight `>=0.33.0`. Upgrade Astro and Starlight together by hand, then update both `pnpm-lock.yaml` and `apps/docs/package-lock.json` (`cd apps/docs && npm install --package-lock-only`).
+- **Symptom / Behavior**: `pnpm run build` fails in `apps/docs` with `The requested module 'astro/zod' does not provide an export named 'locales'` or missing exports in `@astrojs/mdx`.
+- **Root Cause**: Dependabot groups "minor" updates, but for 0.x packages a minor bump is breaking (e.g. `@astrojs/starlight` 0.43 requires Astro ^7 and `@astrojs/starlight-tailwind` 5.x with Tailwind v4).
+- **Solution / Workaround**: Starlight is on `^0.43.2` with Astro `^7.4.13` and `@astrojs/starlight-tailwind` `^5.0.0` (Tailwind v4 via `@tailwindcss/vite`), and `.github/dependabot.yml` ignores Starlight `>=0.44.0`. Upgrade Astro and Starlight together by hand, then update both `pnpm-lock.yaml` and `apps/docs/package-lock.json` (`cd apps/docs && npm install --package-lock-only`).
 
 ### Date Constraints Are Ignored in Project-Calendar Mode Without a Start Date
 - **Area / Package**: `@critical-path/core` (`calculateCPM`, `Task.deadline`, `Task.earliestStart`)
@@ -508,3 +508,9 @@ This document tracks known issues, pitfalls, non-obvious quirks, and their solut
 - **Symptom / Behavior**: After `pnpm run build`, running `vitest run` executes both `src/**/*.test.ts` and `dist/**/*.test.js` in parallel, doubling test runs and causing `ENOENT` / `Unexpected end of JSON input` races in `create-critical-path` when two workers regenerate `dist/templates` simultaneously.
 - **Root Cause**: `tsc --build` compiles `src/**/*.test.ts` into `dist/` (and `files` excludes `!dist/**/*.test.*` on publish). Vitest 4+ removed `'**/dist/**'` from `defaultExclude`.
 - **Solution / Workaround**: Scope package test scripts to `src` (`"test": "vitest run src"`).
+
+### Zod 4 `z.toJSONSchema` Requires `.strict()` for Closed Input Objects
+- **Area / Package**: `@critical-path/mcp`, `@critical-path/server`, `zod` 4
+- **Symptom / Behavior**: Passing a Zod 4 schema to `zod-to-json-schema` returns an empty schema (`{}`), and calling `z.toJSONSchema(z.object(...))` on a non-strict object omits `"additionalProperties": false`.
+- **Root Cause**: `zod-to-json-schema` only inspects Zod 3 `_def` shapes, and Zod 4's native `z.toJSONSchema` only emits `additionalProperties: false` when `.strict()` is set.
+- **Solution / Workaround**: Use `z.toJSONSchema(schema, { target: 'draft-7', unrepresentable: 'any', io })` for Zod 4 schemas, and pass `spec.zodSchema.strict()` in MCP `defineTool` so `inputSchema` matches `parseToolArgs` (`additionalProperties: false`). In `@critical-path/server`, check `'_zod' in schema` to route Zod 4 schemas to `z.toJSONSchema` while keeping `zod-to-json-schema` as a fallback for Zod 3 plugin schemas.
