@@ -892,7 +892,7 @@ export class CriticalPathRouter {
     request: Request,
     schema: S,
     overrides: Record<string, unknown> = {}
-  ): Promise<S extends { _output: infer O } ? O : never> {
+  ): Promise<S extends { _zod: { output: infer O } } ? O : S extends { _output: infer O } ? O : never> {
     const raw = await this.readJson(request);
     const body = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     return schemas.parsePayload(schema as any, { ...body, ...overrides });

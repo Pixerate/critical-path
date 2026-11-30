@@ -28,6 +28,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.ref_name }}
           fetch-depth: 0
 
       - name: Setup pnpm
@@ -59,39 +60,88 @@ jobs:
             echo "No pending changesets found. Skipping NPM publish."
           fi
 
-      - name: Version packages & update CHANGELOG.md files
+      - name: Version, build, test, and push release commit
+        id: release_prepare
         if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
-        run: pnpm exec changeset version
-
-      - name: Build all packages
-        if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
-        run: pnpm run build
-
-      - name: Run test suite
-        if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
-        run: pnpm run test
-
-      # Push the version bump before publishing: if the push fails, nothing is published and
-      # main stays in step with npm. If publishing then fails, the next run publishes the
-      # versions npm does not have yet.
-      - name: Commit and push version bumps & changelogs
-        if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
         run: |
-          git add -A .changeset ':(glob)**/package.json' ':(glob)**/CHANGELOG.md'
-          if git diff --cached --quiet; then
-            echo "No version changes to commit"
-          else
+          set -euo pipefail
+          echo "publish_needed=true" >> "$GITHUB_OUTPUT"
+
+          for attempt in 1 2 3; do
+            if [ "$attempt" -gt 1 ]; then
+              echo "Retrying release preparation (attempt $attempt/3) after remote advanced..."
+              git fetch origin "$GITHUB_REF_NAME"
+              git reset --hard "origin/$GITHUB_REF_NAME"
+              pnpm install --frozen-lockfile
+            fi
+
+            REMAINING=$(find .changeset -name "*.md" ! -name "README.md" | wc -l)
+            if [ "$REMAINING" -eq 0 ] && [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+              echo "No pending changesets remain on origin/$GITHUB_REF_NAME; skipping publish."
+              echo "publish_needed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            if [ "$REMAINING" -gt 0 ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              pnpm exec changeset version
+            fi
+
+            pnpm lint
+            pnpm run build
+            pnpm run test
+
+            # Push the version bump before publishing: if the push fails, nothing is published and
+            # main stays in step with npm. If publishing then fails, the next run publishes the
+            # versions npm does not have yet.
+            git add -A .changeset ':(glob)**/package.json' ':(glob)**/CHANGELOG.md'
+            if git diff --cached --quiet; then
+              echo "No version changes to commit"
+              exit 0
+            fi
+
             git commit -m "chore(release): version packages and update changelogs [skip ci]"
-            git push origin HEAD
-          fi
+            if git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"; then
+              exit 0
+            fi
+
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Failed to push version commit to origin/$GITHUB_REF_NAME after 3 attempts."
+              exit 1
+            fi
+          done
 
       - name: Publish changed packages to NPM using Trusted Publishing (OIDC Provenance)
-        if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
-        run: pnpm exec changeset publish
+        if: (steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch') && steps.release_prepare.outputs.publish_needed == 'true'
+        run: pnpm exec changeset publish || (echo "changeset publish failed; waiting 30s for npm staging to settle before retrying..." && sleep 30 && pnpm exec changeset publish)
         env:
           # Trusted Publishing authenticates with OIDC; no npm token is stored.
           NODE_AUTH_TOKEN: ""
 
       - name: Push release tags
-        if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
-        run: git push origin --tags
+        if: (steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch') && steps.release_prepare.outputs.publish_needed == 'true'
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const { execFileSync } = require("node:child_process");
+
+            for (const entry of fs.readdirSync("packages")) {
+              const pkgPath = path.join("packages", entry, "package.json");
+              if (!fs.existsSync(pkgPath)) continue;
+              const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+              if (pkg.private || !pkg.name || !pkg.version) continue;
+              const tag = `${pkg.name}@${pkg.version}`;
+              try {
+                execFileSync("git", ["rev-parse", "-q", "--verify", `refs/tags/${tag}`], { stdio: "ignore" });
+                continue;
+              } catch {}
+              try {
+                execFileSync("npm", ["view", `${pkg.name}@${pkg.version}`, "version"], { stdio: "ignore" });
+                execFileSync("git", ["tag", tag], { stdio: "inherit" });
+                console.log(`Created missing tag for published version: ${tag}`);
+              } catch {}
+            }
+          '
+          git push origin --tags

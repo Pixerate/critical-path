@@ -5,23 +5,59 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
+
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   auto-merge:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     if: github.actor == 'dependabot[bot]'
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - name: Fetch Dependabot metadata
         id: metadata
-        uses: dependabot/fetch-metadata@v3
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.0.0
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
 
-      - name: Auto-merge low risk PR
+      - name: Wait for required CI checks and squash-merge low risk PR
         if: steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor' || contains(github.event.pull_request.title, 'minor-and-patch') || contains(github.event.pull_request.title, 'actions group')
-        run: gh pr merge --auto --squash --delete-branch "$PR_URL" || gh pr merge --squash --delete-branch "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          REQUIRED=("Test & Build (Node 24)" "FirebaseStore conformance (Firestore emulator)")
+          for i in $(seq 1 60); do
+            JSON=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/check-runs")
+            ALL_DONE=true
+            for name in "${REQUIRED[@]}"; do
+              STATUS=$(echo "$JSON" | jq -r --arg n "$name" '[.check_runs[] | select(.name == $n)] | sort_by(.id) | last | .status // "missing"')
+              CONCLUSION=$(echo "$JSON" | jq -r --arg n "$name" '[.check_runs[] | select(.name == $n)] | sort_by(.id) | last | .conclusion // ""')
+              if [ "$STATUS" != "completed" ]; then
+                ALL_DONE=false
+                echo "Waiting for check '$name' (status=$STATUS, attempt $i/60)..."
+              elif [ "$CONCLUSION" != "success" ]; then
+                echo "::error::Required check '$name' concluded with '$CONCLUSION'; refusing to auto-merge."
+                exit 1
+              fi
+            done
+            if [ "$ALL_DONE" = true ]; then
+              echo "All required CI checks passed!"
+              break
+            fi
+            if [ "$i" -eq 60 ]; then
+              echo "::error::Timed out waiting for required CI checks to complete."
+              exit 1
+            fi
+            sleep 15
+          done
+
+          gh pr merge --squash --delete-branch "$PR_URL"

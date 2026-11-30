@@ -32,7 +32,7 @@
     "test:firestore": "firebase emulators:exec --only firestore --project demo-critical-path --config ../../firebase.json 'vitest run src/store/firestore-emulator.test.ts'"
   },
   "devDependencies": {
-    "@google-cloud/firestore": "^9.4.0",
+    "@google-cloud/firestore": "^9.4.1",
     "@types/node": "^26.6.6",
     "typescript": "^5.7.0",
     "vitest": "^5.1.0"
@@ -41,7 +41,7 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
-    "zod": "^3.25.76 || ^4.6.6"
+    "zod": "^4.6.7"
   },
   "files": [
     "dist",

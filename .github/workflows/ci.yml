@@ -30,6 +30,7 @@ jobs:
         with:
           # Full history so the changeset check can diff against the base branch
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -65,13 +66,6 @@ jobs:
       - name: Run test suite
         run: pnpm run test
 
-      # Consumers may run zod 4 (zod 3 has no fix for GHSA-mrhx-c7xc-m3w5): build and test core on it too.
-      - name: Build & test core against zod 4
-        run: |
-          pnpm --filter @critical-path/core add zod@4.6.6
-          pnpm --filter @critical-path/core run build
-          pnpm --filter @critical-path/core run test
-
   firestore-emulator:
     name: FirebaseStore conformance (Firestore emulator)
     runs-on: ubuntu-latest
@@ -80,6 +74,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1

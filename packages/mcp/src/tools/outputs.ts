@@ -184,7 +184,7 @@ export const TimelineLadderOutput = obj({
     })
   ).describe('Phase-level summary'),
   standard: opt(anyObject).describe('Task timeline: { tasks, criticalPathTaskIds, dependencies, totalDurationHours }'),
-  concrete: opt(z.record(anyObject)).describe('Work evidence (time entries, attachments) by task id')
+  concrete: opt(z.record(z.string(), anyObject)).describe('Work evidence (time entries, attachments) by task id')
 });
 
 export const TaskLadderOutput = obj({
@@ -233,13 +233,13 @@ export const WorkloadDistributionOutput = obj({
   groupBy: z.string(),
   metric: z.string(),
   seriesKeys: z.array(z.string()).describe('Ids of the people, teams, etc. in the series'),
-  seriesLabels: z.record(z.string()).describe('Display name for each series key'),
+  seriesLabels: z.record(z.string(), z.string()).describe('Display name for each series key'),
   buckets: z.array(
     obj({
       date: z.string().describe('Start of the bucket (YYYY-MM-DD)'),
       totalHours: z.number(),
-      values: z.record(z.number()).describe('Hours per series key'),
-      capacity: opt(z.record(z.number())).describe('Capacity hours per series key'),
+      values: z.record(z.string(), z.number()).describe('Hours per series key'),
+      capacity: opt(z.record(z.string(), z.number())).describe('Capacity hours per series key'),
       utilizationRatio: opt(z.number()).describe('totalHours / totalCapacity; above 1 is overloaded')
     })
   ),

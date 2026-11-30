@@ -7,9 +7,9 @@ updates:
       day: "monday"
     open-pull-requests-limit: 3
     ignore:
-      # Starlight 0.33+ needs a newer Astro major; upgrade both together by hand.
+      # Starlight 0.44+ may need a newer Astro major; upgrade both together by hand.
       - dependency-name: "@astrojs/starlight"
-        versions: [">=0.33.0"]
+        versions: [">=0.44.0"]
     groups:
       minor-and-patch:
         patterns:
@@ -26,9 +26,9 @@ updates:
       day: "monday"
     open-pull-requests-limit: 5
     ignore:
-      # Starlight 0.33+ needs a newer Astro major; upgrade both together by hand.
+      # Starlight 0.44+ may need a newer Astro major; upgrade both together by hand.
       - dependency-name: "@astrojs/starlight"
-        versions: [">=0.33.0"]
+        versions: [">=0.44.0"]
     groups:
       docs-minor-and-patch:
         patterns:
@@ -43,10 +43,6 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
-    ignore:
-      # Starlight 0.33+ needs a newer Astro major; upgrade both together by hand.
-      - dependency-name: "@astrojs/starlight"
-        versions: [">=0.33.0"]
     groups:
       actions:
         patterns:

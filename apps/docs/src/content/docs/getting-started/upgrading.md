@@ -189,6 +189,11 @@ Work through the items whose version is newer than the version you started from 
 - **Check:** code that reads MCP or WebMCP results of `list_projects`, `list_deliverables` or `list_comments` (for example `window.__CRITICAL_PATH_WEBMCP__.execute(...)`, `onToolExecuted`, or a tool's `execute`), `get_*` results compared with `null`, a `tools: [...]` option or `--tools` value, or `ToolDefinition.annotations.requiresConfirmation`.
 - **Fix:** list results are objects: read `result.projects`, `result.deliverables` and `result.comments`. A lookup that finds nothing now throws (an `isError` result over MCP) instead of returning `null`. Every name in `tools` must exist, or `createCriticalPathMcpServer` / `registerWebMcpTools` throws. Annotations are the standard MCP names (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`); use `destructiveHint` where you used `requiresConfirmation`. Custom tools built with `defineTool` need a `toolset` and an `outputZodSchema`.
 
+### core 0.64 / mcp 0.29: Zod 4 required
+
+- **Check:** applications importing `@critical-path/core/schemas` or inspecting `@critical-path/mcp` tool `zodSchema` objects while pinned to `zod` 3.
+- **Fix:** upgrade `zod` to `^4.6.7` (resolves `GHSA-mrhx-c7xc-m3w5`, which has no fix in Zod 3). Update any direct `zod` 3 schema helpers (for example `z.record(value)` becomes `z.record(z.string(), value)`). Consumer plugins passed to `@critical-path/server` may still use Zod 3 or Zod 4 schemas.
+
 ### If the app implements a storage adapter
 
 Run the conformance suite after every upgrade. It checks every contract the engine relies on:
