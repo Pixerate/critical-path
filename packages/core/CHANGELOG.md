@@ -1,5 +1,12 @@
 # @critical-path/core
 
+## 0.64.0
+
+### Minor Changes
+
+- a25fa6a: - **BREAKING** (`@critical-path/core`, `@critical-path/mcp`): require `zod@^4.6.7` to resolve `GHSA-mrhx-c7xc-m3w5` (Zod 3 is unpatched) and generate MCP tool JSON Schemas with Zod 4's built-in `z.toJSONSchema` instead of `zod-to-json-schema`.
+  - (`@critical-path/server`): generate OpenAPI request/response schemas with Zod 4 `z.toJSONSchema` while preserving the `zod-to-json-schema` fallback for consumer plugins that still pass Zod 3 schemas.
+
 ## 0.63.0
 
 ### Minor Changes
