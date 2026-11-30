@@ -193,6 +193,7 @@ registerWebMcpTools({
 | `get_task` | core | One task's full record; with `includeDependencies`, what it waits for (`dependsOn`) and what waits for it (`dependents`) | `{ id, includeDependencies? }` |
 | `create_task` | core | Adding work (auto-scoped in WebMCP) | `{ projectId?, title, description?, priority?, status?, estimatedHours?, allocation?, deadline?, isMilestone? }` |
 | `update_task` | core | Changing status, priority, assignee, estimates, deadline | `{ id, title?, status?, priority?, assigneeId?, allocation?, deadline?, isMilestone? }` |
+| `get_allowed_transitions` | core | The statuses a task's workflow lets it move to from its current status; returns `{ taskId, status, allowedStatuses }` | `{ taskId }` |
 | `log_time` | core | Recording hours worked (the only way to add logged hours) | `{ taskId, hours, description?, isBillable?, loggedAt? }` |
 | `update_time_entry` | core | Correcting logged time (the task's hours move by the difference) | `{ id, hours?, description?, isBillable?, loggedAt? }` |
 | `delete_time_entry` | core | Removing time logged by mistake | `{ id }` |

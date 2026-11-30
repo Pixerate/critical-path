@@ -53,7 +53,7 @@ graph TD
 
 ## 🛠️ Complete Tool Registry
 
-`@critical-path/mcp` provides 22 tools in five toolsets. Hosts can expose only the toolsets an agent needs; see [Agent Discovery, Toolsets & Skills](/mcp/agent-discovery/).
+`@critical-path/mcp` provides 28 tools in five toolsets. Hosts can expose only the toolsets an agent needs; see [Agent Discovery, Toolsets & Skills](/mcp/agent-discovery/).
 
 | Tool | Toolset | Use it for | Key arguments |
 | :--- | :--- | :--- | :--- |
@@ -64,6 +64,7 @@ graph TD
 | `get_task` | core | One task's full record; with `includeDependencies`, the tasks it waits for and the tasks waiting for it | `id`, `includeDependencies` |
 | `create_task` | core | Adding work | `projectId`, `title`, `estimatedHours`, `priority`, `assigneeId` |
 | `update_task` | core | Changing status, priority, assignee, estimates, deadline, blocked state | `id`, plus the fields to change |
+| `get_allowed_transitions` | core | The statuses a task can move to from its current status; returns `{ taskId, status, allowedStatuses }` | `taskId` |
 | `log_time` | core | Recording hours worked (the only way to add logged hours) | `taskId`, `hours`, `description` |
 | `update_time_entry` | core | Correcting logged time | `id`, `hours` |
 | `delete_time_entry` | core | Removing time logged by mistake | `id` |

@@ -5,6 +5,7 @@
   { "prompt": "What has Ana (user u_ana) got assigned in project p_1?", "expect": ["list_tasks"] },
   { "prompt": "Add a task to project p_1 to write the release notes, about 3 hours.", "expect": ["create_task", "list_tasks", "get_project"] },
   { "prompt": "Mark task t_42 as high priority.", "expect": ["update_task"] },
+  { "prompt": "What statuses can task t_42 move to from here?", "expect": ["get_allowed_transitions"] },
   { "prompt": "I logged 5 hours on t_42 so far, record that.", "expect": ["log_time"] },
   { "prompt": "Delete task t_99, it was a mistake.", "expect": ["delete_task", "get_task"] },
   { "prompt": "Task t_8 can't start until t_7 is done; record that.", "expect": ["add_dependency"] },
