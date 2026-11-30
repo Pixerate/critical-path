@@ -34,6 +34,12 @@ export const TaskOutput = obj({
   isBlocked: opt(z.boolean())
 }).describe('A task');
 
+export const AllowedTransitionsOutput = obj({
+  taskId: z.string(),
+  status: z.string().describe('The task\'s current status key'),
+  allowedStatuses: z.array(z.string()).describe('Status keys the task may move to next; pass one as status to update_task')
+}).describe('Where a task can move in its workflow');
+
 const DependencyLinkOutput = obj({
   dependencyId: z.string().describe('Id of the dependency record'),
   taskId: z.string().describe('The other task'),

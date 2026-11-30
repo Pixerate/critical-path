@@ -7,6 +7,7 @@ import {
   ProjectOutput,
   TaskOutput,
   TaskWithDependenciesOutput,
+  AllowedTransitionsOutput,
   DependencyOutput,
   DeliverableOutput,
   CommentOutput,
@@ -393,7 +394,10 @@ export const updateTaskTool = defineTool<{
     id: z.string().describe('The task ID'),
     title: z.string().optional().describe('New title'),
     description: z.string().optional().describe('New description (markdown)'),
-    status: z.string().optional().describe("Status key from the project's workflow (see `get_project`)"),
+    status: z
+      .string()
+      .optional()
+      .describe("New status key. The workflow only allows some moves from the current status; list them with `get_allowed_transitions` first"),
     priority: z.enum(['urgent', 'high', 'medium', 'low', 'none']).optional().describe('New priority'),
     assigneeId: z.string().optional().describe('User ID to assign the task to'),
     dueDate: z.string().optional().describe('Due date (ISO string)'),
@@ -416,6 +420,26 @@ export const updateTaskTool = defineTool<{
   execute: async (args, target) => {
     const { id, ...updates } = args;
     return target.updateTask(id, updates);
+  }
+});
+
+export const getAllowedTransitionsTool = defineTool<{ taskId: string }>({
+  name: 'get_allowed_transitions',
+  title: 'Get Allowed Transitions',
+  description:
+    "Which statuses can a task move to from where it is now? Lists the status keys its project's workflow allows from the task's current status, including global statuses. Call it before changing status with `update_task`, which rejects any other move. Returns { taskId, status, allowedStatuses }. For every status a project defines use `get_project`.",
+  toolset: 'core',
+  outputZodSchema: AllowedTransitionsOutput,
+  zodSchema: z.object({
+    taskId: z.string().describe('The task ID')
+  }),
+  annotations: { readOnlyHint: true },
+  execute: async (args, target) => {
+    // Read the task first: transitions alone cannot tell a missing task from one with no moves left.
+    const task = await target.getTask(args.taskId);
+    if (!task) return null;
+    const allowedStatuses = await target.getAllowedTaskTransitions(task.id);
+    return { taskId: task.id, status: task.status, allowedStatuses };
   }
 });
 
@@ -924,6 +948,7 @@ export const ALL_TOOLS: ToolDefinition[] = [
   getTaskTool,
   createTaskTool,
   updateTaskTool,
+  getAllowedTransitionsTool,
   deleteTaskTool,
   logTimeTool,
   updateTimeEntryTool,

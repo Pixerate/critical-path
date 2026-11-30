@@ -88,6 +88,7 @@ describe('agent tool discovery', () => {
         ['get_task', { id: build.id, includeDependencies: true }],
         ['create_task', { projectId: project.id, title: 'Ship', estimatedHours: 2, assigneeId: 'ana' }],
         ['update_task', { id: build.id, priority: 'high' }],
+        ['get_allowed_transitions', { taskId: design.id }],
         ['log_time', { taskId: design.id, hours: 1.5, description: 'Wireframes' }],
         ['update_time_entry', { id: entry.id, hours: 2 }],
         ['delete_time_entry', { id: entry.id }],
@@ -197,6 +198,43 @@ describe('agent tool discovery', () => {
       expect(text(missing)).toMatch(/list_tasks/);
     });
 
+    it('tells an agent which statuses a task can move to before it changes one', async () => {
+      const workflow = await engine.createWorkflow({
+        name: 'Strict',
+        defaultStatusKey: 'backlog',
+        statuses: [
+          { key: 'backlog', label: 'Backlog', category: 'not_started' },
+          { key: 'in_progress', label: 'In Progress', category: 'in_progress' },
+          { key: 'done', label: 'Done', category: 'completed' }
+        ],
+        transitions: [
+          { id: 't1', fromStatusKey: 'backlog', toStatusKey: 'in_progress', name: 'Start' },
+          { id: 't2', fromStatusKey: 'in_progress', toStatusKey: 'done', name: 'Finish' }
+        ]
+      });
+      const project = await engine.createProject({ name: 'Launch', workflowId: workflow.id });
+      const task = await engine.createTask({ projectId: project.id, title: 'Design' });
+      const client = await connect({ engine });
+
+      expect(await call(client, 'get_allowed_transitions', { taskId: task.id })).toEqual({
+        taskId: task.id,
+        status: 'backlog',
+        allowedStatuses: ['in_progress']
+      });
+      const skipped = await client.callTool({ name: 'update_task', arguments: { id: task.id, status: 'done' } });
+      expect(skipped.isError).toBe(true);
+
+      await call(client, 'update_task', { id: task.id, status: 'in_progress' });
+      expect((await call(client, 'get_allowed_transitions', { taskId: task.id })).allowedStatuses).toEqual(['done']);
+      await call(client, 'update_task', { id: task.id, status: 'done' });
+      expect(await call(client, 'get_allowed_transitions', { taskId: task.id })).toMatchObject({ status: 'done', allowedStatuses: [] });
+
+      // A missing task is an error, not an empty list.
+      const missing = await client.callTool({ name: 'get_allowed_transitions', arguments: { taskId: 'nope' } });
+      expect(missing.isError).toBe(true);
+      expect(text(missing)).toMatch(/list_tasks/);
+    });
+
     it('reads legacy blocked_by records in the direction the scheduler uses', async () => {
       const project = await engine.createProject({ name: 'Launch' });
       const design = await engine.createTask({ projectId: project.id, title: 'Design' });
@@ -222,8 +260,15 @@ describe('agent tool discovery', () => {
           expect(taskId).toBe(build.id);
           return engine.removeDependency(id);
         },
-        getTaskDependencies: (taskId: string) => engine.getTaskDependencyGraph(taskId)
+        getTaskDependencies: (taskId: string) => engine.getTaskDependencyGraph(taskId),
+        getAllowedTaskTransitions: (taskId: string) => engine.getAllowedTaskTransitions(taskId)
       };
+
+      expect(await runTool(TOOL_MAP.get('get_allowed_transitions')!, { taskId: build.id }, httpClient)).toEqual({
+        taskId: build.id,
+        status: build.status,
+        allowedStatuses: await engine.getAllowedTaskTransitions(build.id)
+      });
 
       const added = await runTool(TOOL_MAP.get('add_dependency')!, { taskId: build.id, dependsOnTaskId: design.id, type: 'relates_to' }, httpClient);
       expect(added).toMatchObject({ type: 'relates_to' });
