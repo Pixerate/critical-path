@@ -1,5 +1,12 @@
 # @critical-path/svelte
 
+## 0.20.2
+
+### Patch Changes
+
+- Updated dependencies [1f82673]
+  - @critical-path/mcp@0.28.0
+
 ## 0.20.1
 
 ### Patch Changes
