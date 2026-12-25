@@ -199,6 +199,90 @@ describe('@critical-path/mcp', () => {
       expect(workloadResult.buckets.length).toBeGreaterThan(0);
       expect(workloadResult.totalHours).toBeGreaterThan(0);
     });
+
+    it('get_project returns the resolved workflow and ordered statuses via engine and client targets', async () => {
+      const workflow = await engine.createWorkflow({
+        name: 'Custom Flow',
+        statuses: [
+          { key: 'triage', label: 'Triage', category: 'not_started' },
+          { key: 'building', label: 'Building', category: 'in_progress' },
+          { key: 'shipped', label: 'Shipped', category: 'completed' }
+        ],
+        transitions: [
+          { fromStatusKey: 'triage', toStatusKey: 'building' },
+          { fromStatusKey: 'building', toStatusKey: 'shipped' }
+        ],
+        defaultStatusKey: 'triage'
+      });
+      const project = await engine.createProject({
+        name: 'Swash',
+        key: 'SWA',
+        workflowId: workflow.id
+      });
+
+      const getProjectTool = TOOL_MAP.get('get_project')!;
+      const viaEngine = await getProjectTool.execute({ id: project.id }, engine);
+      expect(viaEngine.workflowId).toBe(workflow.id);
+      expect(viaEngine.workflow).toMatchObject({
+        id: workflow.id,
+        name: 'Custom Flow',
+        defaultStatusKey: 'triage',
+        statuses: [
+          { key: 'triage', label: 'Triage', category: 'not_started' },
+          { key: 'building', label: 'Building', category: 'in_progress' },
+          { key: 'shipped', label: 'Shipped', category: 'completed' }
+        ]
+      });
+
+      // Also verify client-like targets (which expose getProject + getWorkflow, not resolveProjectWorkflow)
+      const clientTarget: any = {
+        getProject: (id: string) => engine.getProject(id),
+        getWorkflow: (id: string) => engine.getWorkflow(id),
+        getWorkflows: () => engine.getWorkflows()
+      };
+      const viaClient = await getProjectTool.execute({ id: project.id }, clientTarget);
+      expect(viaClient.workflow?.statuses.map((s: any) => s.key)).toEqual(['triage', 'building', 'shipped']);
+
+      // Built-in workflowId fallback on client targets
+      const builtInClientTarget: any = {
+        getProject: async () => ({ id: 'proj-builtin', name: 'BuiltIn', workflowId: 'wf_software_default' }),
+        getWorkflow: async () => null,
+        getWorkflows: async () => []
+      };
+      const viaBuiltIn = await getProjectTool.execute({ id: 'proj-builtin' }, builtInClientTarget);
+      expect(viaBuiltIn.workflow?.id).toBe('wf_software_default');
+      expect(viaBuiltIn.workflow?.statuses.map((s: any) => s.key)).toContain('done');
+    });
+
+    it('update_task with an unknown status key returns an error listing the valid keys', async () => {
+      const workflow = await engine.createWorkflow({
+        name: 'Strict Flow',
+        statuses: [
+          { key: 'queued', label: 'Queued', category: 'not_started' },
+          { key: 'active', label: 'Active', category: 'in_progress' },
+          { key: 'finished', label: 'Finished', category: 'completed' }
+        ],
+        transitions: [{ fromStatusKey: '*', toStatusKey: 'finished' }],
+        defaultStatusKey: 'queued'
+      });
+      const project = await engine.createProject({ name: 'Strict', workflowId: workflow.id });
+      const task = await engine.createTask({ projectId: project.id, title: 'Ship it' });
+
+      const server = createCriticalPathMcpServer({ engine });
+      const client = new Client({ name: 'test-client', version: '1.0.0' });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+      const res = await client.callTool({
+        name: 'update_task',
+        arguments: { id: task.id, status: 'done' }
+      });
+      expect(res.isError).toBe(true);
+      const text = (res.content as Array<{ text?: string }>)[0]?.text ?? '';
+      expect(text).toContain('queued');
+      expect(text).toContain('active');
+      expect(text).toContain('finished');
+    });
   });
 
   describe('Standard MCP Server Creation', () => {
