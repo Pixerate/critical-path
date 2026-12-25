@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { CriticalPathEngine, Task, TaskDependency, TaskDependencyGraph } from '@critical-path/core';
-import { precedenceOf } from '@critical-path/core';
+import type { CriticalPathEngine, Project, Task, TaskDependency, TaskDependencyGraph, Workflow } from '@critical-path/core';
+import { DEFAULT_SOFTWARE_WORKFLOW, precedenceOf, resolveBuiltInWorkflow } from '@critical-path/core';
 import type { CriticalPathClient } from '@critical-path/client';
 import {
   ProjectOutput,
@@ -146,6 +146,38 @@ export const listProjectsTool = defineTool({
   }
 });
 
+async function resolveWorkflowForProject(
+  project: Project,
+  target: BackendContext
+): Promise<Workflow | null> {
+  if (project.workflow) {
+    return project.statusDefinitions?.length
+      ? { ...project.workflow, statuses: project.statusDefinitions }
+      : project.workflow;
+  }
+
+  let workflow: Workflow | null = null;
+  if ('resolveProjectWorkflow' in target && typeof target.resolveProjectWorkflow === 'function') {
+    workflow = await target.resolveProjectWorkflow(project.id);
+  } else {
+    if (project.workflowId) {
+      workflow =
+        (await target.getWorkflow(project.workflowId).catch(() => null)) ??
+        resolveBuiltInWorkflow(project.workflowId);
+    }
+    if (!workflow) {
+      const workflows = await target.getWorkflows().catch(() => []);
+      workflow = workflows.find((w) => w.isDefault) ?? workflows[0] ?? DEFAULT_SOFTWARE_WORKFLOW;
+    }
+  }
+
+  if (!workflow) return null;
+  if (project.statusDefinitions?.length) {
+    return { ...workflow, statuses: project.statusDefinitions };
+  }
+  return workflow;
+}
+
 export const getProjectTool = defineTool<{ id: string }>({
   name: 'get_project',
   title: 'Get Project',
@@ -158,7 +190,10 @@ export const getProjectTool = defineTool<{ id: string }>({
   }),
   annotations: { readOnlyHint: true },
   execute: async (args, target) => {
-    return target.getProject(args.id);
+    const project = await target.getProject(args.id);
+    if (!project) return null;
+    const workflow = await resolveWorkflowForProject(project, target);
+    return workflow ? { ...project, workflow } : project;
   }
 });
 
