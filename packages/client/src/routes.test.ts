@@ -78,6 +78,7 @@ const CLIENT_METHOD_FOR_ROUTE: Record<string, keyof CriticalPathClient> = {
   'POST /attachments/upload': 'uploadAttachmentFile',
   'POST /attachments/presign': 'getPresignedAttachmentUploadUrl',
   'GET /attachments/{attachmentId}': 'getAttachment',
+  'GET /attachments/{attachmentId}/content': 'getAttachmentContent',
   'DELETE /attachments/{attachmentId}': 'deleteAttachment',
   'GET /time-entries': 'getTimeEntries',
   'POST /time-entries': 'logTime',

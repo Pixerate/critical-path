@@ -189,6 +189,9 @@ const TRANSACTIONAL_MUTATIONS = [
   'deleteBaseline'
 ] as const satisfies ReadonlyArray<keyof CriticalPathEngine>;
 
+/** Largest linked file the server downloads when neither the caller nor `config.uploads` sets a limit. */
+const DEFAULT_LINKED_FILE_MAX_BYTES = 25 * 1024 * 1024;
+
 export class CriticalPathEngine {
   public readonly config: CriticalPathConfig;
   public readonly store: StorageAdapter;
@@ -2216,6 +2219,10 @@ export class CriticalPathEngine {
     });
   }
 
+  /**
+   * Reads an attachment's file from the configured storage or its `data:` URL. A file that is only
+   * an external link is read when its host is in `config.uploads.allowedDownloadHosts`.
+   */
   async readAttachmentBytes(
     id: string,
     options?: { maxBytes?: number }
@@ -2254,11 +2261,7 @@ export class CriticalPathEngine {
           bytes = new TextEncoder().encode(decodeURIComponent(encoded));
         }
       } else {
-        const res = await fetch(attachment.url);
-        if (!res.ok) {
-          throw new Error(`Failed to fetch attachment from URL "${attachment.url}": ${res.statusText}`);
-        }
-        bytes = new Uint8Array(await res.arrayBuffer());
+        bytes = await this.downloadLinkedFile(attachment, maxBytes);
       }
     }
 
@@ -2283,6 +2286,53 @@ export class CriticalPathEngine {
   async readAttachmentText(id: string): Promise<string> {
     const { data } = await this.readAttachmentBytes(id);
     return new TextDecoder().decode(data);
+  }
+
+  /** Downloads a linked file from an allowed host, stopping as soon as it passes the size limit. */
+  private async downloadLinkedFile(attachment: Attachment, maxBytes?: number): Promise<Uint8Array> {
+    let url: URL | null = null;
+    try {
+      url = new URL(attachment.url);
+    } catch {
+      // Reported below, like any other link the server may not open.
+    }
+    const allowedHosts = this.config.uploads?.allowedDownloadHosts ?? [];
+    const allowed =
+      url?.protocol === 'https:' &&
+      !url.port &&
+      allowedHosts.some((host) => host.toLowerCase() === url.hostname);
+    if (!url || !allowed) {
+      throw new ValidationError(
+        `Attachment "${attachment.filename}" is a link to another site, so its contents cannot be read here. Open its URL instead.`
+      );
+    }
+
+    // A redirect could lead away from the allowed host, so it is an error.
+    const res = await fetch(url, { redirect: 'error' });
+    if (!res.ok) {
+      throw new Error(`Failed to download attachment "${attachment.id}": HTTP ${res.status}`);
+    }
+    const limit = maxBytes ?? this.config.uploads?.maxBytes ?? DEFAULT_LINKED_FILE_MAX_BYTES;
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const reader = res.body?.getReader();
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel();
+        throw new ValidationError(`Attachment "${attachment.filename}" is larger than the maximum of ${limit} bytes.`);
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return bytes;
   }
 
   /**
