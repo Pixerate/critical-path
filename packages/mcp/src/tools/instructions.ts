@@ -12,6 +12,7 @@ const ROUTING: Array<{ when: string; tools: string[] }> = [
   { when: 'A dated checkpoint (release, sign-off): a task with isMilestone and a deadline', tools: ['create_task'] },
   { when: 'Record hours worked, or correct them', tools: ['log_time', 'update_time_entry', 'delete_time_entry'] },
   { when: 'Record a decision or note on a task', tools: ['add_comment'] },
+  { when: 'Read or add files and pictures on a task', tools: ['list_attachments', 'get_attachment', 'add_attachment'] },
   { when: '"When will it finish?" / "What is critical?"', tools: ['calculate_critical_path'] },
   { when: 'Dates and conflicts across several projects', tools: ['calculate_portfolio_critical_path'] },
   { when: 'Save the agreed plan, or "what slipped since the plan?"', tools: ['create_baseline', 'list_baselines', 'calculate_critical_path'] },

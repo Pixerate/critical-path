@@ -131,6 +131,33 @@ function isDevelopment(): boolean {
   return (globalThis as any).process?.env?.NODE_ENV === 'development';
 }
 
+/** Types a browser can show without running anything in them. Everything else is downloaded. */
+const INLINE_CONTENT_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'text/plain',
+  'text/markdown'
+]);
+
+function contentTypeHeader(mimeType: string): string {
+  return /^[\w.+-]+\/[\w.+-]+(\s*;[\x20-\x7e]*)?$/.test(mimeType) ? mimeType : 'application/octet-stream';
+}
+
+/** Header values are Latin-1 only, so the real name goes in `filename*` and `filename` is a fallback. */
+function contentDispositionHeader(mimeType: string, filename: string): string {
+  const type = mimeType.split(';')[0].trim().toLowerCase();
+  const fallback = filename.replace(/[^\x20-\x7e]|["\\]/g, '_');
+  const encoded = encodeURIComponent(filename.replace(/\p{Surrogate}/gu, '_')).replace(
+    /['()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+  const disposition = INLINE_CONTENT_TYPES.has(type) ? 'inline' : 'attachment';
+  return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+
 export class CriticalPathRouter {
   public engine: CriticalPathEngine;
   private readonly onError?: CriticalPathRouterOptions['onError'];
@@ -789,6 +816,30 @@ export class CriticalPathRouter {
           const body = await this.readBody(request, schemas.CreateAttachmentSchema);
           const attachment = await engine.createAttachment(body);
           return this.jsonResponse({ attachment }, 201);
+        }
+      } else if (segments.length === 3 && segments[2] === 'content') {
+        if (method === 'GET') {
+          const maxBytesRaw = url.searchParams.get('maxBytes');
+          let maxBytes: number | undefined;
+          if (maxBytesRaw !== null) {
+            const parsed = Number(maxBytesRaw);
+            if (!Number.isInteger(parsed) || parsed <= 0) {
+              return this.jsonResponse({ error: 'maxBytes must be a positive integer' }, 400);
+            }
+            maxBytes = parsed;
+          }
+          const result = await engine.readAttachmentBytes(attachmentId, maxBytes !== undefined ? { maxBytes } : undefined);
+          return new Response(new Uint8Array(result.data), {
+            status: 200,
+            headers: {
+              'Content-Type': contentTypeHeader(result.mimeType),
+              'Content-Length': String(result.sizeBytes),
+              'X-Content-Type-Options': 'nosniff',
+              // Files are user content served from the app's own origin: a page or SVG must not run there.
+              'Content-Security-Policy': "default-src 'none'; sandbox",
+              'Content-Disposition': contentDispositionHeader(result.mimeType, result.filename)
+            }
+          });
         }
       } else {
         if (method === 'GET') {

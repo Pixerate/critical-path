@@ -98,6 +98,25 @@ export function createCriticalPathMcpServer(options: CriticalPathMcpServerOption
       // Plugin init and seeding must finish before tools touch the engine.
       if (options.engine) await options.engine.ready;
       const result = await runTool(tool, args, target);
+      if (result && typeof result === 'object' && '_mcpImage' in result && (result as any)._mcpImage) {
+        const { _mcpImage, ...structured } = result as Record<string, unknown> & {
+          _mcpImage: { data: string; mimeType: string };
+        };
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(structured, null, 2)
+            },
+            {
+              type: 'image',
+              data: _mcpImage.data,
+              mimeType: _mcpImage.mimeType
+            }
+          ],
+          structuredContent: structured
+        };
+      }
       return {
         content: [
           {

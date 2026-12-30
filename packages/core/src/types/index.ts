@@ -464,6 +464,12 @@ export interface UploadLimits {
    * uploads and registered attachments. Default: any type.
    */
   allowedMimeTypes?: string[];
+  /**
+   * Hosts the server may download attachment files from when an attachment has no stored file, only
+   * an `https:` URL (e.g. `['firebasestorage.googleapis.com']`). Exact host names. Default: none,
+   * because anyone who can attach a link chooses its URL, and the server must not fetch it blindly.
+   */
+  allowedDownloadHosts?: string[];
 }
 
 export interface UploadFileResult {

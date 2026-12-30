@@ -189,6 +189,9 @@ const TRANSACTIONAL_MUTATIONS = [
   'deleteBaseline'
 ] as const satisfies ReadonlyArray<keyof CriticalPathEngine>;
 
+/** Largest linked file the server downloads when neither the caller nor `config.uploads` sets a limit. */
+const DEFAULT_LINKED_FILE_MAX_BYTES = 25 * 1024 * 1024;
+
 export class CriticalPathEngine {
   public readonly config: CriticalPathConfig;
   public readonly store: StorageAdapter;
@@ -2216,37 +2219,120 @@ export class CriticalPathEngine {
     });
   }
 
-  async readAttachmentText(id: string): Promise<string> {
+  /**
+   * Reads an attachment's file from the configured storage or its `data:` URL. A file that is only
+   * an external link is read when its host is in `config.uploads.allowedDownloadHosts`.
+   */
+  async readAttachmentBytes(
+    id: string,
+    options?: { maxBytes?: number }
+  ): Promise<{ data: Uint8Array; mimeType: string; filename: string; sizeBytes: number }> {
     const attachment = await this.getAttachment(id);
     if (!attachment) {
       throw new NotFoundError(`Attachment with id "${id}" not found.`);
     }
 
-    if (attachment.storageKey && this.fileStorage && typeof this.fileStorage.download === 'function') {
-      const bytes = await this.fileStorage.download(attachment.storageKey);
-      return new TextDecoder().decode(bytes);
+    const maxBytes = options?.maxBytes;
+    if (maxBytes !== undefined && attachment.sizeBytes && attachment.sizeBytes > maxBytes) {
+      throw new ValidationError(
+        `Attachment "${attachment.filename}" is ${attachment.sizeBytes} bytes; the maximum is ${maxBytes} bytes.`
+      );
     }
 
-    if (attachment.url) {
+    let bytes: Uint8Array | null = null;
+
+    if (attachment.storageKey && this.fileStorage && typeof this.fileStorage.download === 'function') {
+      const raw = await this.fileStorage.download(attachment.storageKey);
+      bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+    } else if (attachment.url) {
       if (attachment.url.startsWith('data:')) {
         const commaIndex = attachment.url.indexOf(',');
+        const header = commaIndex !== -1 ? attachment.url.slice(0, commaIndex) : '';
         const encoded = commaIndex !== -1 ? attachment.url.substring(commaIndex + 1) : attachment.url;
-        if (typeof Buffer !== 'undefined') {
-          return Buffer.from(encoded, 'base64').toString('utf-8');
+        if (header.includes(';base64')) {
+          if (typeof Buffer !== 'undefined') {
+            bytes = new Uint8Array(Buffer.from(encoded, 'base64'));
+          } else if (typeof atob === 'function') {
+            const bin = atob(encoded);
+            bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          }
+        } else {
+          bytes = new TextEncoder().encode(decodeURIComponent(encoded));
         }
-        if (typeof atob === 'function') {
-          return atob(encoded);
-        }
+      } else {
+        bytes = await this.downloadLinkedFile(attachment, maxBytes);
       }
-
-      const res = await fetch(attachment.url);
-      if (!res.ok) {
-        throw new Error(`Failed to fetch attachment from URL "${attachment.url}": ${res.statusText}`);
-      }
-      return await res.text();
     }
 
-    throw new Error(`Cannot read attachment "${id}": no valid storageKey or URL found.`);
+    if (!bytes) {
+      throw new Error(`Cannot read attachment "${id}": no valid storageKey or URL found.`);
+    }
+
+    if (maxBytes !== undefined && bytes.byteLength > maxBytes) {
+      throw new ValidationError(
+        `Attachment "${attachment.filename}" is ${bytes.byteLength} bytes; the maximum is ${maxBytes} bytes.`
+      );
+    }
+
+    return {
+      data: bytes,
+      mimeType: attachment.mimeType || 'application/octet-stream',
+      filename: attachment.filename,
+      sizeBytes: bytes.byteLength
+    };
+  }
+
+  async readAttachmentText(id: string): Promise<string> {
+    const { data } = await this.readAttachmentBytes(id);
+    return new TextDecoder().decode(data);
+  }
+
+  /** Downloads a linked file from an allowed host, stopping as soon as it passes the size limit. */
+  private async downloadLinkedFile(attachment: Attachment, maxBytes?: number): Promise<Uint8Array> {
+    let url: URL | null = null;
+    try {
+      url = new URL(attachment.url);
+    } catch {
+      // Reported below, like any other link the server may not open.
+    }
+    const allowedHosts = this.config.uploads?.allowedDownloadHosts ?? [];
+    const allowed =
+      url?.protocol === 'https:' &&
+      !url.port &&
+      allowedHosts.some((host) => host.toLowerCase() === url.hostname);
+    if (!url || !allowed) {
+      throw new ValidationError(
+        `Attachment "${attachment.filename}" is a link to another site, so its contents cannot be read here. Open its URL instead.`
+      );
+    }
+
+    // A redirect could lead away from the allowed host, so it is an error.
+    const res = await fetch(url, { redirect: 'error' });
+    if (!res.ok) {
+      throw new Error(`Failed to download attachment "${attachment.id}": HTTP ${res.status}`);
+    }
+    const limit = maxBytes ?? this.config.uploads?.maxBytes ?? DEFAULT_LINKED_FILE_MAX_BYTES;
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const reader = res.body?.getReader();
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel();
+        throw new ValidationError(`Attachment "${attachment.filename}" is larger than the maximum of ${limit} bytes.`);
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return bytes;
   }
 
   /**

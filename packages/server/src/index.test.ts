@@ -161,6 +161,63 @@ describe('@critical-path/server Router Tests', () => {
     const getAttsData = await getAttsRes.json();
     expect(getAttsData.attachments.length).toBe(1);
 
+    // 5b. GET attachment content (data URL) and maxBytes limit
+    const dataAttRes = await router.handleRequest(
+      new Request(`http://localhost:3000/api/critical-path/attachments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: 'note.md',
+          url: `data:text/markdown;base64,${Buffer.from('# Hello Report').toString('base64')}`,
+          mimeType: 'text/markdown',
+          sizeBytes: 14,
+          taskId: task.id,
+          projectId: proj.id
+        })
+      })
+    );
+    expect(dataAttRes.status).toBe(201);
+    const dataAttId = (await dataAttRes.json()).attachment.id;
+
+    const contentRes = await router.handleRequest(
+      new Request(`http://localhost:3000/api/critical-path/attachments/${dataAttId}/content`)
+    );
+    expect(contentRes.status).toBe(200);
+    expect(contentRes.headers.get('content-type')).toBe('text/markdown');
+    expect(await contentRes.text()).toBe('# Hello Report');
+
+    const tooLargeRes = await router.handleRequest(
+      new Request(`http://localhost:3000/api/critical-path/attachments/${dataAttId}/content?maxBytes=4`)
+    );
+    expect(tooLargeRes.status).toBe(400);
+
+    const contentOf = async (attachment: { filename: string; mimeType: string; url: string }) => {
+      const { id } = await router.engine.createAttachment({ taskId: task.id, sizeBytes: 0, storageKey: '', ...attachment });
+      return router.handleRequest(new Request(`http://localhost:3000/api/critical-path/attachments/${id}/content`));
+    };
+
+    // Pages and SVGs are downloads, so an uploaded one cannot run on the app's origin
+    for (const mimeType of ['text/html', 'image/svg+xml']) {
+      const active = await contentOf({ filename: 'page.html', mimeType, url: 'data:,hi' });
+      expect(active.headers.get('content-disposition')).toMatch(/^attachment;/);
+      expect(active.headers.get('content-security-policy')).toContain('sandbox');
+    }
+
+    // Names outside Latin-1 are not valid header text on their own
+    const named = await contentOf({ filename: 'report \u2013 final.md', mimeType: 'text/markdown', url: 'data:,hi' });
+    expect(named.status).toBe(200);
+    expect(named.headers.get('content-disposition')).toBe(
+      `inline; filename="report _ final.md"; filename*=UTF-8''report%20%E2%80%93%20final.md`
+    );
+
+    // The server does not open links that a member attached
+    const linked = await contentOf({ filename: 'x.txt', mimeType: 'text/plain', url: 'http://169.254.169.254/latest' });
+    expect(linked.status).toBe(400);
+
+    await router.handleRequest(
+      new Request(`http://localhost:3000/api/critical-path/attachments/${dataAttId}`, { method: 'DELETE' })
+    );
+
     // 6. DELETE attachment
     const delAttReq = new Request(`http://localhost:3000/api/critical-path/attachments/${attachmentId}`, {
       method: 'DELETE'
