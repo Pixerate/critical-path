@@ -872,6 +872,37 @@ export class CriticalPathClient {
     return res.attachment;
   }
 
+  /**
+   * Downloads an attachment's raw bytes through `/attachments/:id/content`.
+   */
+  async getAttachmentContent(
+    id: string,
+    options?: { maxBytes?: number }
+  ): Promise<{ data: Uint8Array; mimeType: string; sizeBytes: number }> {
+    const query = options?.maxBytes !== undefined ? `?maxBytes=${encodeURIComponent(String(options.maxBytes))}` : '';
+    const url = `${this.baseUrl}/attachments/${encodeURIComponent(id)}/content${query}`;
+    const configured = typeof this.options.headers === 'function' ? await this.options.headers() : this.options.headers;
+    const headers: HeaderMap = {
+      ...configured,
+      ...this.requestOptions?.headers
+    };
+    const res = await this.customFetch(url, { method: 'GET', headers });
+    if (!res.ok) {
+      let message = res.statusText || `HTTP ${res.status}`;
+      try {
+        const body: any = await res.json();
+        if (body?.error) message = body.error;
+        else if (body?.message) message = body.message;
+      } catch {
+        // ignore non-JSON error body
+      }
+      throw new CriticalPathError(message, res.status);
+    }
+    const data = new Uint8Array(await res.arrayBuffer());
+    const mimeType = res.headers.get('content-type')?.split(';')[0]?.trim() || 'application/octet-stream';
+    return { data, mimeType, sizeBytes: data.byteLength };
+  }
+
   async createAttachment(data: CreateAttachmentBody): Promise<Attachment> {
     const res = await this.request<{ attachment: Attachment }>('/attachments', {
       method: 'POST',

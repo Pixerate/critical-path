@@ -2216,37 +2216,73 @@ export class CriticalPathEngine {
     });
   }
 
-  async readAttachmentText(id: string): Promise<string> {
+  async readAttachmentBytes(
+    id: string,
+    options?: { maxBytes?: number }
+  ): Promise<{ data: Uint8Array; mimeType: string; filename: string; sizeBytes: number }> {
     const attachment = await this.getAttachment(id);
     if (!attachment) {
       throw new NotFoundError(`Attachment with id "${id}" not found.`);
     }
 
-    if (attachment.storageKey && this.fileStorage && typeof this.fileStorage.download === 'function') {
-      const bytes = await this.fileStorage.download(attachment.storageKey);
-      return new TextDecoder().decode(bytes);
+    const maxBytes = options?.maxBytes;
+    if (maxBytes !== undefined && attachment.sizeBytes && attachment.sizeBytes > maxBytes) {
+      throw new ValidationError(
+        `Attachment "${attachment.filename}" is ${attachment.sizeBytes} bytes; the maximum is ${maxBytes} bytes.`
+      );
     }
 
-    if (attachment.url) {
+    let bytes: Uint8Array | null = null;
+
+    if (attachment.storageKey && this.fileStorage && typeof this.fileStorage.download === 'function') {
+      const raw = await this.fileStorage.download(attachment.storageKey);
+      bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+    } else if (attachment.url) {
       if (attachment.url.startsWith('data:')) {
         const commaIndex = attachment.url.indexOf(',');
+        const header = commaIndex !== -1 ? attachment.url.slice(0, commaIndex) : '';
         const encoded = commaIndex !== -1 ? attachment.url.substring(commaIndex + 1) : attachment.url;
-        if (typeof Buffer !== 'undefined') {
-          return Buffer.from(encoded, 'base64').toString('utf-8');
+        if (header.includes(';base64')) {
+          if (typeof Buffer !== 'undefined') {
+            bytes = new Uint8Array(Buffer.from(encoded, 'base64'));
+          } else if (typeof atob === 'function') {
+            const bin = atob(encoded);
+            bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          }
+        } else {
+          bytes = new TextEncoder().encode(decodeURIComponent(encoded));
         }
-        if (typeof atob === 'function') {
-          return atob(encoded);
+      } else {
+        const res = await fetch(attachment.url);
+        if (!res.ok) {
+          throw new Error(`Failed to fetch attachment from URL "${attachment.url}": ${res.statusText}`);
         }
+        bytes = new Uint8Array(await res.arrayBuffer());
       }
-
-      const res = await fetch(attachment.url);
-      if (!res.ok) {
-        throw new Error(`Failed to fetch attachment from URL "${attachment.url}": ${res.statusText}`);
-      }
-      return await res.text();
     }
 
-    throw new Error(`Cannot read attachment "${id}": no valid storageKey or URL found.`);
+    if (!bytes) {
+      throw new Error(`Cannot read attachment "${id}": no valid storageKey or URL found.`);
+    }
+
+    if (maxBytes !== undefined && bytes.byteLength > maxBytes) {
+      throw new ValidationError(
+        `Attachment "${attachment.filename}" is ${bytes.byteLength} bytes; the maximum is ${maxBytes} bytes.`
+      );
+    }
+
+    return {
+      data: bytes,
+      mimeType: attachment.mimeType || 'application/octet-stream',
+      filename: attachment.filename,
+      sizeBytes: bytes.byteLength
+    };
+  }
+
+  async readAttachmentText(id: string): Promise<string> {
+    const { data } = await this.readAttachmentBytes(id);
+    return new TextDecoder().decode(data);
   }
 
   /**

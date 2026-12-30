@@ -790,6 +790,28 @@ export class CriticalPathRouter {
           const attachment = await engine.createAttachment(body);
           return this.jsonResponse({ attachment }, 201);
         }
+      } else if (segments.length === 3 && segments[2] === 'content') {
+        if (method === 'GET') {
+          const maxBytesRaw = url.searchParams.get('maxBytes');
+          let maxBytes: number | undefined;
+          if (maxBytesRaw !== null) {
+            const parsed = Number(maxBytesRaw);
+            if (!Number.isInteger(parsed) || parsed <= 0) {
+              return this.jsonResponse({ error: 'maxBytes must be a positive integer' }, 400);
+            }
+            maxBytes = parsed;
+          }
+          const result = await engine.readAttachmentBytes(attachmentId, maxBytes !== undefined ? { maxBytes } : undefined);
+          return new Response(new Uint8Array(result.data), {
+            status: 200,
+            headers: {
+              'Content-Type': result.mimeType,
+              'Content-Length': String(result.sizeBytes),
+              'X-Content-Type-Options': 'nosniff',
+              'Content-Disposition': `inline; filename="${result.filename.replace(/["\\\r\n]/g, '_')}"`
+            }
+          });
+        }
       } else {
         if (method === 'GET') {
           const attachment = await engine.getAttachment(attachmentId);

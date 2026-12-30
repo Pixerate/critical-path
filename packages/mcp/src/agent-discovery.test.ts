@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { CriticalPathEngine, InMemoryStore } from '@critical-path/core';
+import { CriticalPathEngine, InMemoryStore, InMemoryFileStore } from '@critical-path/core';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ALL_TOOLS, SKILLS, TOOL_MAP, createCriticalPathMcpServer, registerWebMcpTools, runTool, selectTools } from './index.js';
@@ -69,15 +69,23 @@ describe('agent tool discovery', () => {
     });
 
     it('returns structured content matching every tool output schema', async () => {
-      const project = await engine.createProject({ name: 'Launch', key: 'LCH' });
-      const design = await engine.createTask({ projectId: project.id, title: 'Design', estimatedHours: 8, assigneeId: 'ana', status: 'in_progress' });
-      const build = await engine.createTask({ projectId: project.id, title: 'Build', estimatedHours: 16, assigneeId: 'ana' });
-      await engine.addDependency({ taskId: build.id, dependsOnTaskId: design.id, type: 'blocking' });
-      await engine.logTime({ taskId: design.id, hours: 3 });
-      const entry = await engine.logTime({ taskId: design.id, hours: 1 });
+      const storageEngine = new CriticalPathEngine({ store: new InMemoryStore(), fileStorage: new InMemoryFileStore() });
+      const project = await storageEngine.createProject({ name: 'Launch', key: 'LCH' });
+      const design = await storageEngine.createTask({ projectId: project.id, title: 'Design', estimatedHours: 8, assigneeId: 'ana', status: 'in_progress' });
+      const build = await storageEngine.createTask({ projectId: project.id, title: 'Build', estimatedHours: 16, assigneeId: 'ana' });
+      await storageEngine.addDependency({ taskId: build.id, dependsOnTaskId: design.id, type: 'blocking' });
+      await storageEngine.logTime({ taskId: design.id, hours: 3 });
+      const entry = await storageEngine.logTime({ taskId: design.id, hours: 1 });
+      const att = await storageEngine.uploadAttachmentFile({
+        taskId: design.id,
+        filename: 'notes.md',
+        data: '# Notes',
+        encoding: 'utf-8',
+        mimeType: 'text/markdown'
+      });
 
       // The SDK client validates structuredContent against the outputSchema of each listed tool.
-      const client = await connect({ engine });
+      const client = await connect({ engine: storageEngine });
       await client.listTools();
       const calls: Array<[string, Record<string, unknown>]> = [
         ['list_projects', {}],
@@ -98,6 +106,9 @@ describe('agent tool discovery', () => {
         ['list_deliverables', { projectId: project.id }],
         ['add_comment', { taskId: design.id, content: 'Started' }],
         ['list_comments', { taskId: design.id }],
+        ['add_attachment', { taskId: design.id, filename: 'spec.txt', data: 'Spec' }],
+        ['list_attachments', { taskId: design.id }],
+        ['get_attachment', { id: att.id }],
         ['calculate_critical_path', { projectId: project.id, calendars: 'assignee' }],
         ['calculate_critical_path', { projectId: project.id, calendars: 'assignee', levelResources: true, effort: 'remaining' }],
         ['create_baseline', { projectId: project.id, name: 'Agreed plan' }],

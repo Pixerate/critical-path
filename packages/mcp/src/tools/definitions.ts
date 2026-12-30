@@ -10,6 +10,8 @@ import {
   DependencyOutput,
   DeliverableOutput,
   CommentOutput,
+  AttachmentOutput,
+  AttachmentContentOutput,
   TimeEntryOutput,
   BaselineOutput,
   CriticalPathOutput,
@@ -672,7 +674,7 @@ export const listCommentsTool = defineTool<{ taskId: string; limit?: number; cur
   name: 'list_comments',
   title: 'List Comments',
   description:
-    'List the comments on a task, oldest first. Use it to read the discussion, decisions or blockers recorded there. Returns { comments, nextCursor }; pass nextCursor back as cursor for the next (newer) page.',
+    'List the comments on a task, oldest first. Use it to read the discussion, decisions or blockers recorded there. Comments that have attached files include an `attachments` list (call `get_attachment` to read them). Returns { comments, nextCursor }; pass nextCursor back as cursor for the next (newer) page.',
   toolset: 'collaboration',
   outputZodSchema: z.object({ comments: z.array(CommentOutput), nextCursor: z.string().nullable().optional() }),
   zodSchema: z.object({
@@ -682,8 +684,280 @@ export const listCommentsTool = defineTool<{ taskId: string; limit?: number; cur
   }),
   annotations: { readOnlyHint: true },
   execute: async (args, target) => {
-    const page = await target.queryComments({ taskId: args.taskId, limit: args.limit, cursor: args.cursor });
-    return { comments: page.items, nextCursor: page.nextCursor };
+    const [page, attachments] = await Promise.all([
+      target.queryComments({ taskId: args.taskId, limit: args.limit, cursor: args.cursor }),
+      typeof (target as any).getAttachments === 'function'
+        ? (target as any).getAttachments({ taskId: args.taskId }).catch(() => [])
+        : Promise.resolve([])
+    ]);
+    const byCommentId = new Map<string, Array<{ id: string; filename: string; mimeType: string; sizeBytes: number }>>();
+    for (const att of attachments || []) {
+      if (!att?.commentId) continue;
+      const list = byCommentId.get(att.commentId) ?? [];
+      list.push({
+        id: att.id,
+        filename: att.filename,
+        mimeType: att.mimeType || 'application/octet-stream',
+        sizeBytes: att.sizeBytes ?? 0
+      });
+      byCommentId.set(att.commentId, list);
+    }
+    const comments = page.items.map((comment: any) => {
+      const commentAttachments = byCommentId.get(comment.id);
+      return commentAttachments && commentAttachments.length > 0
+        ? { ...comment, attachments: commentAttachments }
+        : comment;
+    });
+    return { comments, nextCursor: page.nextCursor };
+  }
+});
+
+const DEFAULT_ATTACHMENT_MAX_BYTES = 1_048_576; // 1 MiB
+const MAX_ATTACHMENT_READ_BYTES = 5_242_880; // 5 MiB
+const MAX_INLINE_UPLOAD_BYTES = 2_097_152; // 2 MiB
+
+const RASTER_IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/gif',
+  'image/webp'
+]);
+
+const TEXT_MIME_TYPES = new Set([
+  'application/json',
+  'application/xml',
+  'application/javascript',
+  'application/typescript',
+  'application/yaml',
+  'application/x-yaml',
+  'image/svg+xml'
+]);
+
+const TEXT_EXTENSIONS = new Set([
+  'md', 'markdown', 'txt', 'json', 'yaml', 'yml', 'csv', 'tsv', 'log',
+  'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'rb', 'rs', 'go',
+  'swift', 'kt', 'java', 'c', 'cpp', 'h', 'hpp', 'sh', 'bash', 'zsh',
+  'toml', 'ini', 'conf', 'cfg', 'xml', 'html', 'htm', 'css', 'scss', 'sql', 'svg'
+]);
+
+const EXTENSION_MIME_TYPES: Record<string, string> = {
+  md: 'text/markdown',
+  markdown: 'text/markdown',
+  txt: 'text/plain',
+  log: 'text/plain',
+  csv: 'text/csv',
+  json: 'application/json',
+  yaml: 'application/yaml',
+  yml: 'application/yaml',
+  xml: 'application/xml',
+  html: 'text/html',
+  css: 'text/css',
+  svg: 'image/svg+xml',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp'
+};
+
+function fileExtension(filename: string): string {
+  const idx = filename.lastIndexOf('.');
+  return idx >= 0 ? filename.slice(idx + 1).toLowerCase() : '';
+}
+
+function inferMimeType(filename: string, provided?: string): string {
+  if (provided && provided.trim()) return provided.split(';')[0].trim().toLowerCase();
+  const ext = fileExtension(filename);
+  return EXTENSION_MIME_TYPES[ext] || 'application/octet-stream';
+}
+
+function isRasterImageMime(mimeType: string): boolean {
+  return RASTER_IMAGE_MIME_TYPES.has(mimeType.split(';')[0].trim().toLowerCase());
+}
+
+function isTextAttachment(mimeType: string, filename: string): boolean {
+  const normalized = mimeType.split(';')[0].trim().toLowerCase();
+  if (normalized.startsWith('text/') || TEXT_MIME_TYPES.has(normalized)) return true;
+  if (normalized === 'application/octet-stream') {
+    return TEXT_EXTENSIONS.has(fileExtension(filename));
+  }
+  return false;
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes).toString('base64');
+  }
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+function formatAttachmentMeta(att: any) {
+  return {
+    id: att.id,
+    taskId: att.taskId,
+    projectId: att.projectId,
+    commentId: att.commentId,
+    filename: att.filename,
+    mimeType: att.mimeType || 'application/octet-stream',
+    sizeBytes: att.sizeBytes ?? 0,
+    artifactType: att.artifactType,
+    uploaderId: att.uploaderId,
+    uploaderType: att.uploaderType,
+    createdAt: att.createdAt instanceof Date ? att.createdAt.toISOString() : String(att.createdAt ?? '')
+  };
+}
+
+export const listAttachmentsTool = defineTool<{ taskId: string }>({
+  name: 'list_attachments',
+  title: 'List Attachments',
+  description:
+    'List files and pictures attached to a task (including those linked to comments). Returns id, filename, mimeType, sizeBytes, commentId and createdAt. Use `get_attachment` to read a file or view an image.',
+  toolset: 'collaboration',
+  outputZodSchema: z.object({ attachments: z.array(AttachmentOutput) }),
+  zodSchema: z.object({
+    taskId: z.string().describe('The task ID')
+  }),
+  annotations: { readOnlyHint: true },
+  execute: async (args, target) => {
+    const task = await target.getTask(args.taskId);
+    if (!task) return null as any;
+    const attachments = await target.getAttachments({ taskId: args.taskId });
+    return { attachments: attachments.map(formatAttachmentMeta) };
+  }
+});
+
+export const getAttachmentTool = defineTool<{ id: string; maxBytes?: number }>({
+  name: 'get_attachment',
+  title: 'Get Attachment',
+  description:
+    'Read a task attachment by id. Returns UTF-8 text for text/markdown/JSON files and an image result for pictures (PNG, JPEG, GIF, WebP). Refuses files larger than maxBytes (default 1 MiB, max 5 MiB). Find attachment ids with `list_attachments` or `list_comments`.',
+  toolset: 'collaboration',
+  outputZodSchema: AttachmentContentOutput,
+  zodSchema: z.object({
+    id: z.string().describe('The attachment ID'),
+    maxBytes: z
+      .number()
+      .int()
+      .positive()
+      .max(MAX_ATTACHMENT_READ_BYTES)
+      .optional()
+      .describe(`Maximum bytes to read (default ${DEFAULT_ATTACHMENT_MAX_BYTES}, max ${MAX_ATTACHMENT_READ_BYTES})`)
+  }),
+  annotations: { readOnlyHint: true },
+  execute: async (args, target) => {
+    const attachment = await target.getAttachment(args.id);
+    if (!attachment) return null as any;
+    const maxBytes = args.maxBytes ?? DEFAULT_ATTACHMENT_MAX_BYTES;
+    if (attachment.sizeBytes && attachment.sizeBytes > maxBytes) {
+      throw new Error(
+        `Attachment "${attachment.filename}" is ${attachment.sizeBytes} bytes, which exceeds the ${maxBytes}-byte limit.`
+      );
+    }
+
+    const contentResult =
+      typeof (target as any).readAttachmentBytes === 'function'
+        ? await (target as any).readAttachmentBytes(args.id, { maxBytes })
+        : await (target as any).getAttachmentContent(args.id, { maxBytes });
+
+    const bytes: Uint8Array = contentResult.data;
+    const mimeType = inferMimeType(attachment.filename, attachment.mimeType || contentResult.mimeType);
+    const meta = {
+      id: attachment.id,
+      taskId: attachment.taskId,
+      commentId: attachment.commentId,
+      filename: attachment.filename,
+      mimeType,
+      sizeBytes: bytes.byteLength,
+      createdAt:
+        (attachment.createdAt as unknown) instanceof Date
+          ? (attachment.createdAt as unknown as Date).toISOString()
+          : String(attachment.createdAt ?? '')
+    };
+
+    if (isRasterImageMime(mimeType)) {
+      const normalizedMime = mimeType === 'image/jpg' ? 'image/jpeg' : mimeType;
+      return {
+        ...meta,
+        kind: 'image' as const,
+        _mcpImage: {
+          data: uint8ToBase64(bytes),
+          mimeType: normalizedMime
+        }
+      };
+    }
+
+    if (isTextAttachment(mimeType, attachment.filename)) {
+      return {
+        ...meta,
+        kind: 'text' as const,
+        text: new TextDecoder().decode(bytes)
+      };
+    }
+
+    return {
+      ...meta,
+      kind: 'binary' as const,
+      note: `Binary attachment (${mimeType}, ${bytes.byteLength} bytes) cannot be displayed inline.`
+    };
+  }
+});
+
+export const addAttachmentTool = defineTool<{
+  taskId: string;
+  filename: string;
+  data: string;
+  encoding?: 'utf-8' | 'base64';
+  mimeType?: string;
+  commentId?: string;
+  artifactType?: 'plan' | 'spec' | 'deliverable' | 'review' | 'general';
+}>({
+  name: 'add_attachment',
+  title: 'Add Attachment',
+  description:
+    'Upload a picture or short file to a task (max 2 MiB), optionally linked to a comment. Pass plain text with encoding "utf-8" (default for text/markdown/JSON) or base64-encoded bytes with encoding "base64" (default for images). Requires the same permission as `add_comment`. Returns the created attachment metadata.',
+  toolset: 'collaboration',
+  outputZodSchema: AttachmentOutput,
+  zodSchema: z.object({
+    taskId: z.string().describe('The task ID'),
+    filename: z.string().min(1).describe('Filename including extension, e.g. "report.md" or "render.png"'),
+    data: z.string().describe('File contents: UTF-8 text or base64-encoded binary data'),
+    encoding: z
+      .enum(['utf-8', 'base64'])
+      .optional()
+      .describe('How `data` is encoded ("utf-8" for text, "base64" for images/binary; inferred from mimeType if omitted)'),
+    mimeType: z.string().optional().describe('MIME type (inferred from filename extension if omitted)'),
+    commentId: z.string().optional().describe('Optional comment ID to attach this file to'),
+    artifactType: z
+      .enum(['plan', 'spec', 'deliverable', 'review', 'general'])
+      .optional()
+      .describe('Optional artifact classification')
+  }),
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+  execute: async (args, target) => {
+    const mimeType = inferMimeType(args.filename, args.mimeType);
+    const encoding = args.encoding ?? (isRasterImageMime(mimeType) ? 'base64' : 'utf-8');
+    const approxBytes =
+      encoding === 'base64'
+        ? Math.floor((args.data.replace(/[\r\n=]/g, '').length * 3) / 4)
+        : new TextEncoder().encode(args.data).byteLength;
+    if (approxBytes > MAX_INLINE_UPLOAD_BYTES) {
+      throw new Error(
+        `Attachment "${args.filename}" is ${approxBytes} bytes, which exceeds the ${MAX_INLINE_UPLOAD_BYTES}-byte MCP upload limit.`
+      );
+    }
+    const attachment = await target.uploadAttachmentFile({
+      taskId: args.taskId,
+      commentId: args.commentId,
+      filename: args.filename,
+      data: args.data,
+      encoding,
+      mimeType,
+      artifactType: args.artifactType
+    });
+    return formatAttachmentMeta(attachment);
   }
 });
 
@@ -997,6 +1271,9 @@ export const ALL_TOOLS: ToolDefinition[] = [
   createDeliverableTool,
   listCommentsTool,
   addCommentTool,
+  listAttachmentsTool,
+  getAttachmentTool,
+  addAttachmentTool,
   calculateCriticalPathTool,
   calculatePortfolioCriticalPathTool,
   createBaselineTool,

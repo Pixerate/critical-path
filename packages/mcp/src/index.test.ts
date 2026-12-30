@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { CriticalPathEngine, InMemoryStore } from '@critical-path/core';
+import { CriticalPathEngine, InMemoryStore, createRolePolicy } from '@critical-path/core';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import {
@@ -550,6 +550,224 @@ describe('@critical-path/mcp', () => {
 
       tools = await mockDoc.modelContext.getTools();
       expect(tools).toHaveLength(0);
+    });
+  });
+
+  describe('Task Attachments & Comment Attachment Indicators', () => {
+    function createMemoryStorage() {
+      const files = new Map<string, { data: Uint8Array; mimeType: string }>();
+      return {
+        async upload(input: { filename: string; data: Uint8Array | Buffer | string; mimeType?: string; pathPrefix?: string }) {
+          const bytes =
+            typeof input.data === 'string'
+              ? new TextEncoder().encode(input.data)
+              : input.data instanceof Uint8Array
+                ? input.data
+                : new Uint8Array(input.data);
+          const storageKey = `${input.pathPrefix || 'uploads'}/${Date.now()}-${input.filename}`;
+          const mimeType = input.mimeType || 'application/octet-stream';
+          files.set(storageKey, { data: bytes, mimeType });
+          return {
+            storageKey,
+            url: `memory://${storageKey}`,
+            mimeType,
+            sizeBytes: bytes.byteLength
+          };
+        },
+        async download(storageKey: string) {
+          const entry = files.get(storageKey);
+          if (!entry) throw new Error(`Missing file ${storageKey}`);
+          return entry.data;
+        },
+        async delete(storageKey: string) {
+          return files.delete(storageKey);
+        }
+      };
+    }
+
+    it('adds, lists, and reads text and image attachments via MCP, and marks comments with attachments', async () => {
+      const storage = createMemoryStorage();
+      const eng = new CriticalPathEngine({ store: new InMemoryStore(), fileStorage: storage });
+      const project = await eng.createProject({ name: 'Launch', key: 'JP' });
+      const task = await eng.createTask({ projectId: project.id, title: 'JP-22 Signing' });
+      const comment = await eng.addComment({ taskId: task.id, content: 'Summary only — see attached report.' });
+      const plainComment = await eng.addComment({ taskId: task.id, content: 'Plain note.' });
+
+      const server = createCriticalPathMcpServer({ engine: eng });
+      const client = new Client({ name: 'test-client', version: '1.0.0' }, { capabilities: {} });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+      // 1. Add a Markdown report linked to the summary comment
+      const reportBody = '# Full Signing Report\nLive iCloud testing passed with notarized build.';
+      const addMdRes: any = await client.callTool({
+        name: 'add_attachment',
+        arguments: {
+          taskId: task.id,
+          commentId: comment.id,
+          filename: 'report.md',
+          data: reportBody
+        }
+      });
+      expect(addMdRes.isError).toBeFalsy();
+      const mdMeta = JSON.parse(addMdRes.content[0].text);
+      expect(mdMeta.filename).toBe('report.md');
+      expect(mdMeta.mimeType).toBe('text/markdown');
+      expect(mdMeta.commentId).toBe(comment.id);
+
+      // 2. Add a PNG render to the task
+      const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+      const pngBase64 = Buffer.from(pngBytes).toString('base64');
+      const addPngRes: any = await client.callTool({
+        name: 'add_attachment',
+        arguments: {
+          taskId: task.id,
+          filename: 'render.png',
+          data: pngBase64
+        }
+      });
+      expect(addPngRes.isError).toBeFalsy();
+      const pngMeta = JSON.parse(addPngRes.content[0].text);
+      expect(pngMeta.mimeType).toBe('image/png');
+
+      // 3. list_attachments returns both with metadata
+      const listRes: any = await client.callTool({
+        name: 'list_attachments',
+        arguments: { taskId: task.id }
+      });
+      const listed = JSON.parse(listRes.content[0].text).attachments;
+      expect(listed).toHaveLength(2);
+      expect(listed.map((a: any) => a.filename)).toEqual(['report.md', 'render.png']);
+
+      // 4. list_comments marks the comment that has attachments
+      const commentsRes: any = await client.callTool({
+        name: 'list_comments',
+        arguments: { taskId: task.id }
+      });
+      const comments = JSON.parse(commentsRes.content[0].text).comments;
+      const byId = Object.fromEntries(comments.map((c: any) => [c.id, c]));
+      expect(byId[comment.id].attachments).toEqual([
+        { id: mdMeta.id, filename: 'report.md', mimeType: 'text/markdown', sizeBytes: reportBody.length }
+      ]);
+      expect(byId[plainComment.id].attachments).toBeUndefined();
+
+      // 5. get_attachment returns full text for report.md
+      const getMdRes: any = await client.callTool({
+        name: 'get_attachment',
+        arguments: { id: mdMeta.id }
+      });
+      const mdContent = JSON.parse(getMdRes.content[0].text);
+      expect(mdContent.kind).toBe('text');
+      expect(mdContent.text).toBe(reportBody);
+
+      // 6. get_attachment returns an MCP image content block for render.png
+      const getPngRes: any = await client.callTool({
+        name: 'get_attachment',
+        arguments: { id: pngMeta.id }
+      });
+      expect(getPngRes.content).toHaveLength(2);
+      expect(getPngRes.content[1]).toEqual({
+        type: 'image',
+        data: pngBase64,
+        mimeType: 'image/png'
+      });
+
+      // 7. get_attachment enforces maxBytes size limit
+      const tooBigRes: any = await client.callTool({
+        name: 'get_attachment',
+        arguments: { id: mdMeta.id, maxBytes: 10 }
+      });
+      expect(tooBigRes.isError).toBe(true);
+      expect(tooBigRes.content[0].text).toContain('limit');
+
+      await client.close();
+      await server.close();
+    });
+
+    it('refuses list_attachments, get_attachment, and add_attachment when caller lacks task access', async () => {
+      const storage = createMemoryStorage();
+      const store = new InMemoryStore();
+      const ownerEng = new CriticalPathEngine({
+        store,
+        fileStorage: storage,
+        authorize: createRolePolicy()
+      });
+      const ownerActor = { userId: 'owner-1', username: 'Owner', actorType: 'user' as const };
+      const outsiderActor = { userId: 'outsider-1', username: 'Outsider', actorType: 'user' as const };
+      const viewerActor = { userId: 'viewer-1', username: 'Viewer', actorType: 'user' as const };
+
+      const scopedOwner = ownerEng.withActor(ownerActor);
+      const project = await scopedOwner.createProject({
+        name: 'Secret',
+        key: 'SEC',
+        members: [
+          { userId: ownerActor.userId, role: 'admin' },
+          { userId: viewerActor.userId, role: 'viewer' }
+        ]
+      });
+      const task = await scopedOwner.createTask({ projectId: project.id, title: 'Private Task' });
+      const att = await scopedOwner.uploadAttachmentFile({
+        taskId: task.id,
+        filename: 'secret.md',
+        data: 'top secret',
+        encoding: 'utf-8',
+        mimeType: 'text/markdown'
+      });
+
+      // Outsider cannot read task, list attachments, get attachment, or add attachment
+      const outsiderServer = createCriticalPathMcpServer({ engine: ownerEng, actor: outsiderActor });
+      const outsiderClient = new Client({ name: 'outsider', version: '1.0.0' }, { capabilities: {} });
+      const [c1, s1] = InMemoryTransport.createLinkedPair();
+      await Promise.all([outsiderServer.connect(s1), outsiderClient.connect(c1)]);
+
+      const listDenied: any = await outsiderClient.callTool({
+        name: 'list_attachments',
+        arguments: { taskId: task.id }
+      });
+      expect(listDenied.isError).toBe(true);
+
+      const getDenied: any = await outsiderClient.callTool({
+        name: 'get_attachment',
+        arguments: { id: att.id }
+      });
+      expect(getDenied.isError).toBe(true);
+
+      const addDenied: any = await outsiderClient.callTool({
+        name: 'add_attachment',
+        arguments: { taskId: task.id, filename: 'x.txt', data: 'nope' }
+      });
+      expect(addDenied.isError).toBe(true);
+
+      await outsiderClient.close();
+      await outsiderServer.close();
+
+      // Viewer can read attachments, but cannot add_attachment (same permission as add_comment)
+      const viewerServer = createCriticalPathMcpServer({ engine: ownerEng, actor: viewerActor });
+      const viewerClient = new Client({ name: 'viewer', version: '1.0.0' }, { capabilities: {} });
+      const [c2, s2] = InMemoryTransport.createLinkedPair();
+      await Promise.all([viewerServer.connect(s2), viewerClient.connect(c2)]);
+
+      const viewerList: any = await viewerClient.callTool({
+        name: 'list_attachments',
+        arguments: { taskId: task.id }
+      });
+      expect(viewerList.isError).toBeFalsy();
+      expect(JSON.parse(viewerList.content[0].text).attachments).toHaveLength(1);
+
+      const viewerAddComment: any = await viewerClient.callTool({
+        name: 'add_comment',
+        arguments: { taskId: task.id, content: 'hi' }
+      });
+      expect(viewerAddComment.isError).toBe(true);
+
+      const viewerAddAtt: any = await viewerClient.callTool({
+        name: 'add_attachment',
+        arguments: { taskId: task.id, filename: 'note.txt', data: 'hi' }
+      });
+      expect(viewerAddAtt.isError).toBe(true);
+
+      await viewerClient.close();
+      await viewerServer.close();
     });
   });
 });

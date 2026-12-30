@@ -107,11 +107,47 @@ export const BaselineOutput = obj({
   projectEndDate: opt(z.string()).describe('The forecast end when the baseline was taken')
 }).describe('A saved plan to compare against');
 
+export const AttachmentSummaryOutput = obj({
+  id: z.string(),
+  filename: z.string(),
+  mimeType: z.string(),
+  sizeBytes: z.number()
+}).describe('Summary of a file attached to a comment');
+
+export const AttachmentOutput = obj({
+  id: z.string(),
+  taskId: opt(z.string()),
+  projectId: opt(z.string()),
+  commentId: opt(z.string()),
+  filename: z.string(),
+  mimeType: z.string(),
+  sizeBytes: z.number(),
+  artifactType: opt(z.string()),
+  uploaderId: opt(z.string()),
+  uploaderType: opt(z.string()),
+  createdAt: z.string()
+}).describe('A task attachment');
+
+export const AttachmentContentOutput = obj({
+  id: z.string(),
+  taskId: opt(z.string()),
+  commentId: opt(z.string()),
+  filename: z.string(),
+  mimeType: z.string(),
+  sizeBytes: z.number(),
+  createdAt: z.string(),
+  kind: z.enum(['text', 'image', 'binary']),
+  text: opt(z.string()).describe('UTF-8 text content when kind is "text"'),
+  note: opt(z.string()).describe('Explanation when binary content cannot be returned inline')
+}).describe('Attachment metadata and content');
+
 export const CommentOutput = obj({
   id: z.string(),
   taskId: z.string(),
   content: z.string(),
-  authorId: opt(z.string())
+  authorId: opt(z.string()),
+  createdAt: opt(z.string()),
+  attachments: opt(z.array(AttachmentSummaryOutput)).describe('Files attached to this comment, if any')
 }).describe('A task comment');
 
 const OverallocationOutput = obj({
