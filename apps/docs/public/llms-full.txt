@@ -2,7 +2,7 @@
 
 > Critical Path is an enterprise-ready headless project management engine for modern web applications.
 > Source: https://criticalpath.uchiage.app
-> Documentation generated on: 2026-11-30T18:24:43.813Z
+> Documentation generated on: 2026-12-30T08:11:12.560Z
 
 ================================================================================
 

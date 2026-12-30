@@ -423,6 +423,8 @@ const pageLimit = z.coerce.number().int().min(1).max(MAX_PAGE_SIZE);
 /** `GET /tasks` query parameters. `status` and `priority` are comma-separated; `parentId=none` means top-level. */
 export const TaskListQuerySchema = strictObject({
   projectId: nonEmpty.optional(),
+  ids: csv.optional(),
+  keys: csv.optional(),
   status: csv.optional(),
   priority: csv.optional(),
   assigneeId: nonEmpty.optional(),
@@ -430,6 +432,8 @@ export const TaskListQuerySchema = strictObject({
   deliverableId: nonEmpty.optional(),
   containerId: nonEmpty.optional(),
   parentId: nonEmpty.transform((value) => (value === 'none' ? null : value)).optional(),
+  isBlocked: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
+  updatedSince: nonEmpty.refine((v) => !Number.isNaN(Date.parse(v)), 'must be a valid ISO 8601 date/time').optional(),
   limit: pageLimit.optional(),
   cursor: nonEmpty.optional()
 });
