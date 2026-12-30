@@ -1,5 +1,11 @@
 # @critical-path/core
 
+## 0.65.0
+
+### Minor Changes
+
+- 749095e: Add `ids`, `keys`, `isBlocked`, and `updatedSince` filters to `TaskQuery`, `TaskListQuerySchema`, `matchesTaskQuery`, `SQLiteStore.queryTasks`, and MCP `list_tasks`, applied before pagination.
+
 ## 0.64.0
 
 ### Minor Changes

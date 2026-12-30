@@ -53,6 +53,36 @@ describe.each(stores)('task and activity queries (%s)', (_name, makeStore) => {
     expect(titles((await engine.queryTasks({ assigneeId: 'ana' })).items)).toEqual(['Elsewhere', 'Parent', 'Shared']);
   });
 
+  it('filters by ids, keys, isBlocked, and updatedSince before paging', async () => {
+    const { engine, project, parent, child, shared } = await setup();
+    await engine.updateTask(parent.id, { key: 'QRY-1', isBlocked: true, blockedReason: 'Waiting' });
+    await engine.updateTask(child.id, { key: 'QRY-2', isBlocked: false });
+    await engine.updateTask(shared.id, { key: 'QRY-3', isBlocked: true, blockedReason: 'Review' });
+
+    const q = (query: object) => engine.queryTasks({ projectId: project.id, ...query });
+
+    expect(titles((await q({ ids: [parent.id, shared.id] })).items)).toEqual(['Parent', 'Shared']);
+    expect(titles((await q({ keys: ['QRY-2', 'QRY-3'] })).items)).toEqual(['Child', 'Shared']);
+    expect(titles((await q({ isBlocked: true })).items)).toEqual(['Parent', 'Shared']);
+    expect(titles((await q({ isBlocked: false })).items)).toEqual(['Child']);
+
+    // updatedSince: set a timestamp after Child was updated or test inclusive/future cutoff
+    const allTasks = (await q({})).items;
+    const futureIso = new Date(Date.now() + 60_000).toISOString();
+    expect((await q({ updatedSince: futureIso })).items).toEqual([]);
+    const earliestUpdated = allTasks.map((t) => t.updatedAt).sort()[0];
+    expect((await q({ updatedSince: earliestUpdated })).items).toHaveLength(3);
+
+    // Paging applies after filtering: limit 1 returns 1 blocked task and a nextCursor to the 2nd
+    const page1 = await q({ isBlocked: true, limit: 1 });
+    expect(page1.items).toHaveLength(1);
+    expect(page1.nextCursor).toBeDefined();
+    const page2 = await q({ isBlocked: true, limit: 1, cursor: page1.nextCursor });
+    expect(page2.items).toHaveLength(1);
+    expect(page2.nextCursor).toBeUndefined();
+    expect(titles([...page1.items, ...page2.items])).toEqual(['Parent', 'Shared']);
+  });
+
   it('pages through every task exactly once, oldest first', async () => {
     const { engine, project } = await setup();
     for (let i = 0; i < 12; i++) await engine.createTask({ projectId: project.id, title: `Bulk ${i}` });

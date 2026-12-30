@@ -219,6 +219,8 @@ export const createProjectTool = defineTool<{ name: string; description?: string
 
 export const listTasksTool = defineTool<{
   projectId?: string;
+  ids?: string[];
+  keys?: string[];
   status?: string;
   priority?: string;
   assigneeId?: string;
@@ -226,17 +228,21 @@ export const listTasksTool = defineTool<{
   deliverableId?: string;
   containerId?: string;
   parentId?: string;
+  isBlocked?: boolean;
+  updatedSince?: string;
   limit?: number;
   cursor?: string;
 }>({
   name: 'list_tasks',
   title: 'List Tasks',
   description:
-    'Find tasks, oldest first, filtered by project, status, priority, assignee, iteration, deliverable, container or parent task (\'none\' for top-level tasks only). Use it for questions like "what is blocked / assigned to X / in progress" and to look up task ids. Returns { tasks, nextCursor }; pass nextCursor back as cursor for the next page. For one task\'s full record use `get_task`.',
+    'Find tasks, oldest first, filtered by project, ids, keys, status, priority, assignee, iteration, deliverable, container, parent task (\'none\' for top-level tasks only), isBlocked or updatedSince. Use it for questions like "what is blocked / assigned to X / in progress" and to look up task ids. Returns { tasks, nextCursor }; pass nextCursor back as cursor for the next page. For one task\'s full record use `get_task`.',
   toolset: 'core',
   outputZodSchema: z.object({ tasks: z.array(TaskOutput), nextCursor: z.string().nullable().optional() }),
   zodSchema: z.object({
     projectId: z.string().optional().describe('Filter by project ID'),
+    ids: z.array(z.string().min(1)).optional().describe('Filter by task IDs'),
+    keys: z.array(z.string().min(1)).optional().describe('Filter by task keys (e.g. ["UCH-1", "UCH-2"])'),
     status: z.string().optional().describe('Filter by task status key'),
     priority: z.enum(['urgent', 'high', 'medium', 'low', 'none']).optional().describe('Filter by priority'),
     assigneeId: z.string().optional().describe('Filter by assignee ID'),
@@ -244,6 +250,8 @@ export const listTasksTool = defineTool<{
     deliverableId: z.string().optional().describe('Filter by deliverable ID'),
     containerId: z.string().optional().describe('Filter by container (e.g. epic) ID'),
     parentId: z.string().optional().describe("Subtasks of this task ID, or 'none' for top-level tasks only"),
+    isBlocked: z.boolean().optional().describe('Filter by blocked state'),
+    updatedSince: z.string().optional().describe('Filter to tasks updated at or after this ISO 8601 timestamp'),
     limit: z.number().int().min(1).max(500).optional().describe('Page size (default 100)'),
     cursor: z.string().optional().describe('nextCursor from a previous call')
   }),
@@ -251,6 +259,8 @@ export const listTasksTool = defineTool<{
   execute: async (args, target, ambientContext) => {
     const page = await target.queryTasks({
       projectId: args.projectId || ambientContext?.projectId,
+      ids: args.ids,
+      keys: args.keys,
       status: args.status ? [args.status] : undefined,
       priority: args.priority ? [args.priority] : undefined,
       assigneeId: args.assigneeId,
@@ -258,6 +268,8 @@ export const listTasksTool = defineTool<{
       deliverableId: args.deliverableId,
       containerId: args.containerId,
       ...(args.parentId ? { parentId: args.parentId === 'none' ? null : args.parentId } : {}),
+      isBlocked: args.isBlocked,
+      updatedSince: args.updatedSince,
       limit: args.limit,
       cursor: args.cursor
     });

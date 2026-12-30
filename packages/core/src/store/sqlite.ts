@@ -877,8 +877,21 @@ export class SQLiteStore implements StorageAdapter, WebhookOutboxStore {
       if (query.projectIds.length === 0) return { items: [] };
       inList('projectId', query.projectIds);
     }
+    if (query.ids?.length) inList('id', query.ids);
+    if (query.keys?.length) inList("json_extract(COALESCE(extra, '{}'), '$.key')", query.keys);
     if (query.status?.length) inList('status', query.status);
     if (query.priority?.length) inList('priority', query.priority);
+    if (query.isBlocked !== undefined) {
+      where.push('COALESCE(isBlocked, 0) = ?');
+      params.push(query.isBlocked ? 1 : 0);
+    }
+    if (query.updatedSince) {
+      const sinceMs = Date.parse(query.updatedSince);
+      if (!Number.isNaN(sinceMs)) {
+        where.push('updatedAt >= ?');
+        params.push(new Date(sinceMs).toISOString());
+      }
+    }
     for (const column of ['iterationId', 'deliverableId', 'containerId'] as const) {
       if (query[column]) {
         where.push(`${column} = ?`);

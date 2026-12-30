@@ -1,5 +1,14 @@
 # @critical-path/react
 
+## 0.16.5
+
+### Patch Changes
+
+- Updated dependencies [749095e]
+  - @critical-path/core@0.65.0
+  - @critical-path/mcp@0.30.0
+  - @critical-path/client@0.29.6
+
 ## 0.16.4
 
 ### Patch Changes
