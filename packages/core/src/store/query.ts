@@ -9,12 +9,20 @@ export interface TaskQuery {
   projectId?: string;
   /** Restrict to these projects (used for authorization when no `projectId` is given). */
   projectIds?: string[];
+  /** Any of these task IDs. */
+  ids?: string[];
+  /** Any of these task keys (e.g. `UCH-1`). */
+  keys?: string[];
   /** Any of these statuses. */
   status?: string[];
   /** Matches `assigneeId` or any entry in `assignees`. */
   assigneeId?: string;
   /** Any of these priorities. */
   priority?: string[];
+  /** Filter by blocked state. */
+  isBlocked?: boolean;
+  /** Tasks with `updatedAt` at or after this ISO 8601 timestamp. */
+  updatedSince?: string;
   iterationId?: string;
   deliverableId?: string;
   containerId?: string;
@@ -73,8 +81,16 @@ export function decodeCursor(cursor: string | undefined): [string, string] | und
 export function matchesTaskQuery(task: Task, query: TaskQuery): boolean {
   if (query.projectId && task.projectId !== query.projectId) return false;
   if (query.projectIds && !query.projectIds.includes(task.projectId)) return false;
+  if (query.ids?.length && !query.ids.includes(task.id)) return false;
+  if (query.keys?.length && (!task.key || !query.keys.includes(task.key))) return false;
   if (query.status?.length && !query.status.includes(task.status)) return false;
   if (query.priority?.length && !query.priority.includes(task.priority)) return false;
+  if (query.isBlocked !== undefined && Boolean(task.isBlocked) !== query.isBlocked) return false;
+  if (query.updatedSince) {
+    const sinceMs = Date.parse(query.updatedSince);
+    const taskMs = task.updatedAt ? Date.parse(task.updatedAt) : Number.NaN;
+    if (!Number.isNaN(sinceMs) && (Number.isNaN(taskMs) || taskMs < sinceMs)) return false;
+  }
   if (query.iterationId && task.iterationId !== query.iterationId) return false;
   if (query.deliverableId && task.deliverableId !== query.deliverableId) return false;
   if (query.containerId && task.containerId !== query.containerId) return false;
