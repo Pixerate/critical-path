@@ -1,5 +1,14 @@
 # @critical-path/svelte
 
+## 0.20.6
+
+### Patch Changes
+
+- Updated dependencies [c76e56c]
+  - @critical-path/core@0.66.0
+  - @critical-path/client@0.30.0
+  - @critical-path/mcp@0.31.0
+
 ## 0.20.5
 
 ### Patch Changes

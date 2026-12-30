@@ -1,5 +1,13 @@
 # @critical-path/core
 
+## 0.66.0
+
+### Minor Changes
+
+- c76e56c: Add MCP attachment tools (`list_attachments`, `get_attachment`, `add_attachment`), `attachments` metadata on `list_comments`, `GET /attachments/:id/content` in `@critical-path/server`, `getAttachmentContent` in `@critical-path/client`, and `readAttachmentBytes` in `@critical-path/core`.
+  
+  A file that is only an external link is no longer downloaded by the server unless its host is listed in the new `uploads.allowedDownloadHosts` option. This also applies to `readAttachmentText`: if your attachments keep an `https:` URL and no `storageKey`, list the host that serves them.
+
 ## 0.65.0
 
 ### Minor Changes
