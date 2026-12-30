@@ -1,5 +1,12 @@
 # @critical-path/server
 
+## 0.37.5
+
+### Patch Changes
+
+- Updated dependencies [749095e]
+  - @critical-path/core@0.65.0
+
 ## 0.37.4
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @critical-path/client
 
+## 0.29.6
+
+### Patch Changes
+
+- Updated dependencies [749095e]
+  - @critical-path/core@0.65.0
+
 ## 0.29.5
 
 ### Patch Changes
