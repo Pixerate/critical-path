@@ -11,11 +11,30 @@ const obj = <T extends z.ZodRawShape>(shape: T) => z.object(shape).passthrough()
 const opt = <T extends z.ZodTypeAny>(schema: T) => schema.nullable().optional();
 const anyObject = z.object({}).passthrough();
 
+const WorkflowStatusOutput = obj({
+  key: z.string().describe('Status key; pass as status to create_task, update_task, or list_tasks'),
+  label: z.string().describe('Human-readable status name'),
+  category: z
+    .enum(['not_started', 'in_progress', 'completed', 'canceled'])
+    .describe('Semantic status category')
+});
+
 export const ProjectOutput = obj({
   id: z.string().describe('Project id; pass as projectId to other tools'),
   name: z.string(),
   key: opt(z.string()).describe('Short prefix, e.g. "PROJ"'),
-  description: opt(z.string())
+  description: opt(z.string()),
+  workflowId: opt(z.string()).describe('ID of the workflow assigned to this project'),
+  workflow: opt(
+    obj({
+      id: z.string(),
+      name: z.string(),
+      defaultStatusKey: opt(z.string()).describe('Default status key for new tasks'),
+      statuses: z
+        .array(WorkflowStatusOutput)
+        .describe('Ordered workflow statuses (first to last)')
+    })
+  ).describe('Resolved workflow for this project, including its ordered statuses')
 }).describe('A project');
 
 export const TaskOutput = obj({
