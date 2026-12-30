@@ -1,5 +1,11 @@
 # @critical-path/mcp
 
+## 0.29.1
+
+### Patch Changes
+
+- fcd1e4e: Include the resolved `workflow` (and its ordered `statuses`) in `get_project` MCP tool responses so agents can discover valid status keys in one call.
+
 ## 0.29.0
 
 ### Minor Changes
